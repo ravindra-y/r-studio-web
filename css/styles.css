@@ -1,0 +1,110 @@
+/* Custom pure-black scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #000000; }
+::-webkit-scrollbar-thumb { background: #262626; border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* CodeMirror Pure-Black Custom Theme */
+.CodeMirror {
+  height: 100% !important;
+  background: #000000 !important;
+  color: #f4f4f5 !important;
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.CodeMirror-gutters {
+  background: #0a0a0a !important;
+  border-right: 1px solid #1c1c1c !important;
+  padding-right: 4px;
+}
+.CodeMirror-linenumber {
+  color: #52525b !important;
+  padding: 0 8px 0 6px !important;
+}
+.CodeMirror-cursor {
+  border-left: 2px solid #22c55e !important;
+}
+.CodeMirror pre.CodeMirror-placeholder {
+  color: #52525b !important;
+  font-style: italic;
+}
+.CodeMirror-selected {
+  background: rgba(34, 197, 94, 0.22) !important;
+}
+.CodeMirror-focused .CodeMirror-selected {
+  background: rgba(34, 197, 94, 0.28) !important;
+}
+.CodeMirror-activeline-background {
+  background: #0c0c0e !important;
+}
+.CodeMirror-matchingbracket {
+  color: #22c55e !important;
+  background: rgba(34, 197, 94, 0.18) !important;
+  outline: 1px solid rgba(34, 197, 94, 0.5);
+  border-radius: 2px;
+  font-weight: 600;
+}
+.CodeMirror-nonmatchingbracket {
+  color: #ef4444 !important;
+  background: rgba(239, 68, 68, 0.2) !important;
+}
+
+/* High-Contrast R Syntax Colors */
+.cm-s-pureblack .cm-keyword { color: #a78bfa !important; font-weight: 600; }
+.cm-s-pureblack .cm-atom { color: #c084fc !important; font-weight: 500; }
+.cm-s-pureblack .cm-number { color: #fbbf24 !important; }
+.cm-s-pureblack .cm-string { color: #34d399 !important; }
+.cm-s-pureblack .cm-comment { color: #71717a !important; font-style: italic; }
+.cm-s-pureblack .cm-variable { color: #e4e4e7 !important; }
+.cm-s-pureblack .cm-variable-2 { color: #38bdf8 !important; }
+.cm-s-pureblack .cm-variable-3 { color: #22d3ee !important; }
+.cm-s-pureblack .cm-builtin { color: #22d3ee !important; }
+.cm-s-pureblack .cm-def { color: #38bdf8 !important; }
+.cm-s-pureblack .cm-operator { color: #ffffff !important; }
+.cm-s-pureblack .cm-punctuation { color: #a1a1aa !important; }
+.cm-s-pureblack .cm-tag { color: #f472b6 !important; }
+
+/* Sleek Pure-Black Autocomplete (IntelliSense) Dropdown */
+.CodeMirror-hints {
+  background: #0a0a0a !important;
+  border: 1px solid #27272a !important;
+  border-radius: 10px !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85) !important;
+  padding: 4px !important;
+  max-height: 260px !important;
+  min-width: 280px !important;
+  max-width: 420px !important;
+  z-index: 60 !important;
+  font-family: 'JetBrains Mono', monospace !important;
+}
+.CodeMirror-hint {
+  color: #e4e4e7 !important;
+  padding: 6px 8px !important;
+  border-radius: 6px !important;
+  cursor: pointer !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  font-size: 12px !important;
+}
+li.CodeMirror-hint-active {
+  background: #18181b !important;
+  color: #ffffff !important;
+  outline: 1px solid rgba(34, 197, 94, 0.4);
+}
+
+/* Draggable Split Divider */
+#split-divider {
+  width: 5px;
+  cursor: col-resize;
+  background: #141414;
+  transition: background 0.15s ease;
+}
+#split-divider:hover, #split-divider.dragging {
+  background: #22c55e;
+}

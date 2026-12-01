@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebR Online R Compiler &amp; IDE</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23121212' stroke='%231c1c1c'/><text x='16' y='22' font-family='monospace' font-size='18' font-weight='700' text-anchor='middle' fill='%2322c55e'>R</text></svg>" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            pureblack: '#000000',
+            surface: '#0a0a0a',
+            elevated: '#121212',
+            borderdark: '#1c1c1c',
+            accent: '#22c55e',
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['"JetBrains Mono"', '"Fira Code"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- CodeMirror 5.65.16 CSS & Addons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/r/r.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/comment/comment.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/searchcursor.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/display/placeholder.min.js"></script>
+
+  <!-- Custom Pure-Black & CodeMirror Theme Styles -->
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="bg-pureblack text-[#f4f4f5] font-sans antialiased h-screen flex flex-col overflow-hidden selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- ==================== TOP HEADER ==================== -->
+  <header class="bg-surface border-b border-borderdark px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+    <!-- Brand -->
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-elevated border border-borderdark flex items-center justify-center text-[#22c55e] font-bold font-mono text-sm">
+        R
+      </div>
+      <div class="flex flex-col leading-tight">
+        <span class="text-sm font-semibold tracking-tight text-white">WebR IDE</span>
+        <span class="text-[11px] text-neutral-500 hidden sm:inline">Pure-Black R Compiler</span>
+      </div>
+    </div>
+
+    <!-- Primary Run & File Actions -->
+    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      <!-- Upload .R -->
+      <input id="upload-r-input" type="file" accept=".R,.r,.txt" class="hidden" />
+      <button id="upload-r-btn" type="button" title="Upload .R File"
+        class="px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-[#1a1a1a] border border-borderdark text-xs text-neutral-300 hover:text-white transition cursor-pointer">
+        Upload .R
+      </button>
+
+      <!-- Download .R -->
+      <button id="download-r-btn" type="button" title="Download Active .R File"
+        class="px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-[#1a1a1a] border border-borderdark text-xs text-neutral-300 hover:text-white transition cursor-pointer">
+        Download .R
+      </button>
+
+      <!-- Run Line / Selection -->
+      <button id="run-sel-btn" type="button" title="Run Selected Code or Current Line (Ctrl+Enter)"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-xs font-medium text-neutral-200 hover:text-white transition cursor-pointer">
+        <svg class="w-3 h-3 text-[#22c55e] fill-current" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5-9-5.5z"/></svg>
+        <span>Run Line/Sel</span>
+      </button>
+
+      <!-- Run All -->
+      <button id="run-all-btn" type="button" title="Run Entire Script (Ctrl+Shift+Enter)"
+        class="flex items-center gap-1.5 bg-[#22c55e] hover:bg-emerald-400 active:bg-emerald-600 text-black font-semibold text-xs px-3.5 py-1.5 rounded-lg transition shadow-sm cursor-pointer">
+        <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5-9-5.5z"/></svg>
+        <span>Run All</span>
+      </button>
+
+      <!-- Shortcuts Help (?) -->
+      <button id="shortcuts-btn" type="button" title="Keyboard Shortcuts &amp; IDE Guide"
+        class="w-7 h-7 rounded-lg bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-xs font-bold text-neutral-300 hover:text-[#22c55e] transition cursor-pointer flex items-center justify-center">
+        ?
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN WORKSPACE (SPLIT PANE) ==================== -->
+  <main id="workspace" class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
+
+    <!-- LEFT PANE: MULTI-TAB CODEMIRROR IDE -->
+    <section id="left-pane" class="w-full lg:w-[54%] h-1/2 lg:h-full flex flex-col bg-pureblack min-h-0 min-w-0 border-b lg:border-b-0 border-borderdark">
+
+      <!-- Multi-Tab File Bar -->
+      <div class="bg-surface border-b border-borderdark px-2 pt-1.5 flex items-center justify-between gap-2 shrink-0">
+        <div id="file-tabs-bar" class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <!-- Tabs injected dynamically -->
+        </div>
+        <button id="add-tab-btn" type="button" title="New R Script Tab"
+          class="mb-1 px-2 py-0.5 rounded-md bg-elevated hover:bg-[#1f1f22] border border-borderdark text-xs font-mono text-neutral-300 hover:text-[#22c55e] transition cursor-pointer shrink-0">
+          +
+        </button>
+      </div>
+
+      <!-- Editor Utility Toolbar -->
+      <div class="bg-surface border-b border-borderdark px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        <div class="flex items-center gap-1.5">
+          <button id="copy-code-btn" type="button" class="px-2 py-1 rounded bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-neutral-300 hover:text-white transition cursor-pointer">Copy</button>
+          <button id="clear-code-btn" type="button" class="px-2 py-1 rounded bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-neutral-300 hover:text-white transition cursor-pointer">Clear</button>
+          <button id="find-toggle-btn" type="button" title="Find &amp; Replace (Ctrl+F)" class="px-2 py-1 rounded bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-neutral-300 hover:text-white transition cursor-pointer">Find</button>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="wrap-toggle-btn" type="button" title="Toggle Line Wrapping"
+            class="px-2 py-1 rounded bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-neutral-400 hover:text-white transition cursor-pointer">
+            Wrap: Off
+          </button>
+          <div class="flex items-center rounded bg-elevated border border-borderdark overflow-hidden">
+            <button id="font-dec-btn" type="button" title="Decrease Font Size" class="px-2 py-1 hover:bg-[#1c1c1c] text-neutral-300 hover:text-white transition cursor-pointer">A-</button>
+            <span id="font-size-label" class="px-1.5 text-[11px] font-mono text-neutral-400 border-x border-borderdark">14</span>
+            <button id="font-inc-btn" type="button" title="Increase Font Size" class="px-2 py-1 hover:bg-[#1c1c1c] text-neutral-300 hover:text-white transition cursor-pointer">A+</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Inline Find & Replace Bar (Hidden by default, toggled via Ctrl+F or Find button) -->
+      <div id="find-bar" class="hidden bg-elevated border-b border-borderdark px-3 py-2 flex flex-wrap items-center gap-2 shrink-0 text-xs">
+        <input id="find-input" type="text" placeholder="Find..."
+          class="bg-pureblack border border-borderdark rounded-md px-2.5 py-1 text-white placeholder-neutral-500 focus:outline-none focus:border-[#22c55e] font-mono w-36 sm:w-44" />
+        <input id="replace-input" type="text" placeholder="Replace with..."
+          class="bg-pureblack border border-borderdark rounded-md px-2.5 py-1 text-white placeholder-neutral-500 focus:outline-none focus:border-[#22c55e] font-mono w-36 sm:w-44" />
+        <button id="find-next-btn" type="button" class="px-2.5 py-1 rounded-md bg-surface hover:bg-[#1c1c1c] border border-borderdark text-neutral-200 cursor-pointer">Next</button>
+        <button id="replace-one-btn" type="button" class="px-2.5 py-1 rounded-md bg-surface hover:bg-[#1c1c1c] border border-borderdark text-neutral-200 cursor-pointer">Replace</button>
+        <button id="replace-all-btn" type="button" class="px-2.5 py-1 rounded-md bg-[#22c55e]/20 hover:bg-[#22c55e]/30 border border-[#22c55e]/40 text-[#22c55e] cursor-pointer">Replace All</button>
+        <button id="find-close-btn" type="button" class="ml-auto px-2 py-1 text-neutral-400 hover:text-white cursor-pointer" title="Close (Esc)">&#10005;</button>
+      </div>
+
+      <!-- CodeMirror Mount Container -->
+      <div id="editor-container" class="flex-1 min-h-0 overflow-hidden bg-pureblack relative"></div>
+    </section>
+
+    <!-- DRAGGABLE VERTICAL SPLIT DIVIDER (Desktop) -->
+    <div id="split-divider" class="hidden lg:block shrink-0" title="Drag to resize panels"></div>
+
+    <!-- RIGHT PANE: OUTPUT, PLOTS, ENVIRONMENT, PACKAGES -->
+    <section id="right-pane" class="flex-1 h-1/2 lg:h-full flex flex-col bg-pureblack min-h-0 min-w-0">
+
+      <!-- Output Tabs Header -->
+      <div class="bg-surface border-b border-borderdark px-2 sm:px-3 pt-1.5 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-1 overflow-x-auto">
+          <button data-tab="console" type="button"
+            class="out-tab-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg border-t border-x border-borderdark bg-pureblack text-white transition cursor-pointer">
+            <span>Console</span>
+          </button>
+          <button data-tab="plots" type="button"
+            class="out-tab-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-white transition cursor-pointer">
+            <span>Plots</span>
+            <span id="plots-badge" class="hidden px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-full bg-[#22c55e]/20 text-[#22c55e] border border-[#22c55e]/30">0</span>
+          </button>
+          <button data-tab="environment" type="button"
+            class="out-tab-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-white transition cursor-pointer">
+            <span>Environment</span>
+            <span id="env-badge" class="hidden px-1.5 py-0.5 text-[10px] font-mono rounded-full bg-elevated text-neutral-300 border border-borderdark">0</span>
+          </button>
+          <button data-tab="packages" type="button"
+            class="out-tab-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-white transition cursor-pointer">
+            <span>Packages</span>
+          </button>
+        </div>
+
+        <button id="clear-console-btn" type="button"
+          class="mb-1 px-2.5 py-1 rounded-md bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-[11px] text-neutral-400 hover:text-white transition cursor-pointer shrink-0">
+          Clear
+        </button>
+      </div>
+
+      <!-- TAB 1: CONSOLE + INTERACTIVE REPL -->
+      <div id="panel-console" class="out-panel flex-1 flex flex-col min-h-0 bg-pureblack">
+        <div id="console-scroll" class="flex-1 overflow-auto p-3.5 font-mono text-xs sm:text-[13px] leading-relaxed">
+          <div id="console-output" class="space-y-1">
+            <div class="text-neutral-500">Booting WebR (WebAssembly R) in the background... Editor is ready immediately.</div>
+          </div>
+        </div>
+        <!-- Interactive R REPL Prompt -->
+        <form id="repl-form" class="border-t border-borderdark bg-surface px-3 py-2 flex items-center gap-2 shrink-0">
+          <span class="font-mono text-sm font-bold text-[#22c55e] select-none">&gt;</span>
+          <input id="repl-input" type="text" autocomplete="off" spellcheck="false"
+            placeholder="Type R expression and press Enter (Up/Down for history)..."
+            class="flex-1 bg-transparent text-xs sm:text-[13px] font-mono text-white placeholder-neutral-600 focus:outline-none" />
+        </form>
+      </div>
+
+      <!-- TAB 2: PLOTS -->
+      <div id="panel-plots" class="out-panel hidden flex-1 flex flex-col min-h-0 bg-pureblack">
+        <div class="px-3.5 py-2 bg-surface border-b border-borderdark flex items-center justify-between shrink-0">
+          <span class="text-xs text-neutral-400">Rendered Graphics</span>
+          <button id="clear-plots-btn" type="button"
+            class="px-2.5 py-1 rounded-md bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-[11px] text-neutral-300 hover:text-white transition cursor-pointer">
+            Clear Plots
+          </button>
+        </div>
+        <div class="flex-1 overflow-auto p-4">
+          <div id="plots-empty" class="h-full flex flex-col items-center justify-center text-center text-neutral-500 py-10">
+            <svg class="w-11 h-11 mb-3 text-neutral-800" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/>
+            </svg>
+            <p class="text-sm font-medium text-neutral-300">No plots yet</p>
+            <p class="text-xs text-neutral-500 mt-1 max-w-xs">Run <code class="text-[#22c55e]">plot()</code>, <code class="text-[#22c55e]">hist()</code>, <code class="text-[#22c55e]">boxplot()</code>, or <code class="text-[#22c55e]">ggplot()</code> to render graphs here.</p>
+          </div>
+          <div id="plots-container" class="space-y-4"></div>
+        </div>
+      </div>
+
+      <!-- TAB 3: ENVIRONMENT -->
+      <div id="panel-environment" class="out-panel hidden flex-1 overflow-auto p-4 bg-pureblack space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Global Environment</h2>
+            <p class="text-xs text-neutral-500">Live objects in <code class="text-neutral-300">.GlobalEnv</code></p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="refresh-env-btn" type="button"
+              class="bg-elevated hover:bg-[#1c1c1c] text-neutral-200 text-xs px-3 py-1.5 rounded-lg border border-borderdark transition cursor-pointer">
+              Refresh
+            </button>
+            <button id="reset-env-btn" type="button"
+              class="bg-red-950/60 hover:bg-red-900/60 text-red-300 text-xs px-3 py-1.5 rounded-lg border border-red-900/50 transition cursor-pointer">
+              Clear Env
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-surface border border-borderdark rounded-xl overflow-hidden">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-elevated border-b border-borderdark text-neutral-400 font-medium">
+                <th class="py-2 px-3">Name</th>
+                <th class="py-2 px-3">Class</th>
+                <th class="py-2 px-3">Dimensions / Preview</th>
+              </tr>
+            </thead>
+            <tbody id="env-table-body" class="divide-y divide-borderdark font-mono">
+              <tr>
+                <td colspan="3" class="py-8 text-center text-neutral-500 font-sans">Environment is empty.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 4: PACKAGES -->
+      <div id="panel-packages" class="out-panel hidden flex-1 overflow-auto p-4 bg-pureblack space-y-4">
+        <div class="bg-surface border border-borderdark rounded-xl p-4">
+          <h2 class="text-sm font-semibold text-white mb-1">Install R Package (WebR CRAN)</h2>
+          <p class="text-xs text-neutral-500 mb-3">Install WebAssembly-compiled R packages directly in the browser.</p>
+          <form id="custom-pkg-form" class="flex gap-2">
+            <input id="custom-pkg-input" type="text" placeholder="e.g. scales, lubridate, broom"
+              class="flex-1 bg-pureblack border border-borderdark rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-600 focus:outline-none focus:border-[#22c55e] font-mono" />
+            <button type="submit"
+              class="bg-[#22c55e] hover:bg-emerald-400 text-black font-semibold text-xs px-4 py-2 rounded-lg transition cursor-pointer">
+              Install
+            </button>
+          </form>
+          <div id="pkg-status-msg" class="mt-2.5 text-xs font-mono hidden"></div>
+        </div>
+
+        <div class="bg-surface border border-borderdark rounded-xl p-4">
+          <h2 class="text-sm font-semibold text-white mb-3">Popular Packages</h2>
+          <div id="quick-pkg-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+        </div>
+
+        <div class="bg-surface border border-borderdark rounded-xl p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-white">Installed Packages</h2>
+            <button id="refresh-pkgs-btn" type="button" class="text-xs text-[#22c55e] hover:underline cursor-pointer">Refresh</button>
+          </div>
+          <div id="installed-pkgs-list" class="flex flex-wrap gap-1.5 text-xs font-mono text-neutral-400">
+            Waiting for WebR...
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== BOTTOM STATUS BAR ==================== -->
+  <footer class="bg-surface border-t border-borderdark px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-400 shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-1.5">
+        <span id="status-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="status-text" class="text-amber-400 font-medium">Booting WebR...</span>
+      </div>
+      <span class="text-neutral-700">|</span>
+      <span id="exec-time-label">Last run: &mdash;</span>
+    </div>
+    <div class="flex items-center gap-3">
+      <span id="active-tab-label" class="text-neutral-300">script.R</span>
+      <span class="text-neutral-700">|</span>
+      <span id="cursor-pos-label">Ln 1, Col 1</span>
+      <span class="hidden sm:inline text-neutral-700">|</span>
+      <span class="hidden sm:inline text-neutral-500">R (WebAssembly)</span>
+    </div>
+  </footer>
+
+  <!-- ==================== SHORTCUTS HELP MODAL ==================== -->
+  <div id="shortcuts-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-surface border border-borderdark rounded-2xl max-w-lg w-full p-5 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-borderdark pb-3 mb-4">
+        <h3 class="text-sm font-semibold text-white">RStudio-Style Keyboard Shortcuts</h3>
+        <button id="close-shortcuts-btn" type="button" class="text-neutral-400 hover:text-white cursor-pointer">&#10005;</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Run Line / Selection</span>
+          <kbd class="font-mono text-[#22c55e]">Ctrl + Enter</kbd>
+        </div>
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Run Entire Script</span>
+          <kbd class="font-mono text-[#22c55e]">Ctrl + Shift + Enter</kbd>
+        </div>
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Autocomplete</span>
+          <kbd class="font-mono text-[#22c55e]">Ctrl + Space</kbd>
+        </div>
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Toggle Comment (#)</span>
+          <kbd class="font-mono text-[#22c55e]">Ctrl + /</kbd>
+        </div>
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Insert <code class="text-white">&lt;-</code></span>
+          <kbd class="font-mono text-[#22c55e]">Alt + -</kbd>
+        </div>
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Insert <code class="text-white">|&gt;</code> Pipe</span>
+          <kbd class="font-mono text-[#22c55e]">Ctrl + Shift + M</kbd>
+        </div>
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Move Line Up / Down</span>
+          <kbd class="font-mono text-[#22c55e]">Alt + &uarr; / &darr;</kbd>
+        </div>
+        <div class="flex items-center justify-between bg-elevated px-3 py-2 rounded-lg border border-borderdark">
+          <span class="text-neutral-300">Find &amp; Replace</span>
+          <kbd class="font-mono text-[#22c55e]">Ctrl + F</kbd>
+        </div>
+      </div>
+      <p class="mt-4 text-[11px] text-neutral-500">Tip: On macOS, use <code class="text-neutral-300">Cmd</code> in place of <code class="text-neutral-300">Ctrl</code>. Typing 2+ letters automatically triggers R IntelliSense.</p>
+    </div>
+  </div>
+
+  <!-- Non-blocking Toast Container -->
+  <div id="toast-container" class="fixed bottom-9 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Application Module -->
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
