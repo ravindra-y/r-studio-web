@@ -93,9 +93,14 @@ function switchOutputTab(tabName) {
   });
 }
 
-function appendConsole(text, type = 'stdout') {
+function appendConsole(text, type = 'stdout', { isClearedPlaceholder = false } = {}) {
+  consoleOutput.querySelectorAll('[data-console-cleared]').forEach((el) => el.remove());
+
   const pre = document.createElement('pre');
   pre.className = 'whitespace-pre-wrap break-words font-mono m-0';
+  if (isClearedPlaceholder) {
+    pre.dataset.consoleCleared = 'true';
+  }
   if (type === 'error' || type === 'stderr') {
     if (/warning/i.test(text) && type === 'stderr') {
       pre.classList.add('text-amber-400');
@@ -401,7 +406,7 @@ document.querySelectorAll('.out-tab-btn').forEach((btn) => {
 
 $('clear-console-btn').addEventListener('click', () => {
   consoleOutput.innerHTML = '';
-  appendConsole('Console cleared.', 'muted');
+  appendConsole('Console cleared.', 'muted', { isClearedPlaceholder: true });
 });
 
 replForm.addEventListener('submit', (e) => {
