@@ -34,6 +34,80 @@ export function getMissingFunctionHint(errMsg) {
   return pkg ? `Hint: "${fn}" is from package "${pkg}". Run library(${pkg}) first.` : null;
 }
 
+/**
+ * Compacts verbose R package-attach / masking stderr blocks into muted notices
+ * and strips redundant WebR download lines.
+ */
+export function formatOutputEntries(output = []) {
+  const formatted = [];
+  let i = 0;
+
+  while (i < output.length) {
+    const item = output[i];
+    if (item.type === 'stderr') {
+      const trimmed = String(item.data || '').trim();
+      if (/^Downloading webR package:/i.test(trimmed)) {
+        i++;
+        continue;
+      }
+
+      if (/^Attaching package:/i.test(trimmed) || /^The following objects? (?:is|are) masked from /i.test(trimmed)) {
+        const lines = [];
+        if (/^Attaching package:/i.test(trimmed)) {
+          lines.push(trimmed);
+          i++;
+        }
+
+        while (i < output.length && output[i].type === 'stderr') {
+          const curTrimmed = String(output[i].data || '').trim();
+          if (!curTrimmed) {
+            i++;
+            continue;
+          }
+          const maskMatch = curTrimmed.match(/^The following objects? (?:is|are) masked from [‘'"]?([^’'"]+)[’'"]?:$/i);
+          if (maskMatch) {
+            const source = maskMatch[1].replace(/^package:/, '');
+            i++;
+            const symbols = [];
+            while (i < output.length && output[i].type === 'stderr') {
+              const symLine = String(output[i].data || '');
+              if (!symLine.trim()) {
+                i++;
+                continue;
+              }
+              if (/^\s+\S/.test(symLine)) {
+                symbols.push(symLine.trim());
+                i++;
+              } else {
+                break;
+              }
+            }
+            lines.push(symbols.length > 0 ? `  masked from ${source}: ${symbols.join(' ')}` : `  masked from ${source}`);
+            continue;
+          }
+          break;
+        }
+
+        if (lines.length > 0) {
+          formatted.push({ type: 'muted', data: lines.join('\n') });
+          continue;
+        }
+      }
+
+      if (/^Loading required package:/i.test(trimmed)) {
+        formatted.push({ type: 'muted', data: trimmed });
+        i++;
+        continue;
+      }
+    }
+
+    formatted.push(item);
+    i++;
+  }
+
+  return formatted;
+}
+
 export class WebRRunner {
   constructor({
     onStatus,
@@ -311,11 +385,9 @@ export class WebRRunner {
       this.onExecTime?.(`Last run: ${elapsed} ms`);
 
       if (result.output && result.output.length > 0) {
-        for (const out of result.output) {
-          if (out.type === 'stdout') this.onOutput(out.data, 'stdout');
-          else if (out.type === 'stderr') {
-            if (/^Downloading webR package:/i.test(String(out.data || '').trim())) continue;
-            this.onOutput(out.data, 'stderr');
+        for (const out of formatOutputEntries(result.output)) {
+          if (out.type === 'stdout' || out.type === 'stderr' || out.type === 'muted') {
+            this.onOutput(out.data, out.type);
           }
         }
       }
