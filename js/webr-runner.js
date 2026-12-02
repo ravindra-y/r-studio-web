@@ -10,6 +10,30 @@ export function getExecutableLines(code) {
     .filter((line) => line && !line.startsWith('#'));
 }
 
+const PACKAGE_HINTS = {
+  tidyr: ['pivot_longer', 'pivot_wider', 'separate', 'unite', 'drop_na', 'replace_na', 'fill', 'unnest', 'nest'],
+  dplyr: ['%>%', 'filter', 'select', 'mutate', 'summarize', 'summarise', 'group_by', 'arrange', 'distinct', 'left_join', 'right_join', 'inner_join', 'full_join', 'slice_sample', 'sample_n', 'sample_frac', 'rename', 'relocate', 'count', 'pull'],
+  ggplot2: ['ggplot', 'aes', 'geom_point', 'geom_line', 'geom_bar', 'geom_col', 'geom_histogram', 'geom_boxplot', 'geom_smooth', 'theme_minimal', 'labs', 'facet_wrap', 'facet_grid'],
+  readr: ['read_csv', 'write_csv', 'read_tsv', 'write_tsv'],
+  stringr: ['str_detect', 'str_replace', 'str_replace_all', 'str_split', 'str_trim', 'str_extract'],
+  jsonlite: ['fromJSON', 'toJSON'],
+};
+
+const FUNCTION_TO_PACKAGE = Object.fromEntries(
+  Object.entries(PACKAGE_HINTS).flatMap(([pkg, fns]) => fns.map((fn) => [fn, pkg]))
+);
+
+/**
+ * Returns a package hint when an R error reports a missing common CRAN function.
+ */
+export function getMissingFunctionHint(errMsg) {
+  const match = String(errMsg || '').match(/could not find function "([^"]+)"/);
+  if (!match) return null;
+  const fn = match[1];
+  const pkg = FUNCTION_TO_PACKAGE[fn];
+  return pkg ? `Hint: "${fn}" is from package "${pkg}". Run library(${pkg}) first.` : null;
+}
+
 export class WebRRunner {
   constructor({
     onStatus,
@@ -303,7 +327,10 @@ export class WebRRunner {
       hadError = true;
       const elapsed = Math.round(performance.now() - startTime);
       this.onExecTime?.(`Last run: ${elapsed} ms (error)`);
-      this.onOutput('Error: ' + (err?.message || String(err)), 'error');
+      const errMsg = err?.message || String(err);
+      this.onOutput('Error: ' + errMsg, 'error');
+      const hint = getMissingFunctionHint(errMsg);
+      if (hint) this.onOutput(hint, 'muted');
     } finally {
       if (shelter) {
         try { await shelter.purge(); } catch (_) {}
@@ -343,7 +370,7 @@ export class WebRRunner {
           webr::install("${escaped}")
         }`
       );
-      onPkgStatus?.('success', `Successfully installed "${clean}".`);
+      onPkgStatus?.('success', `Successfully installed "${clean}". Load it with library(${clean}).`);
       this.onToast?.(`Installed ${clean}`, 'success');
       return true;
     } catch (err) {

@@ -163,6 +163,15 @@ export const R_COMPLETIONS = [
   { name: 'arrange', type: 'fn', sig: 'arrange(.data, ...)', desc: 'Order rows by column values' },
   { name: 'distinct', type: 'fn', sig: 'distinct(.data, ...)', desc: 'Keep distinct/unique rows' },
   { name: 'left_join', type: 'fn', sig: 'left_join(x, y, by)', desc: 'Left join two tables' },
+
+  // tidyr
+  { name: 'pivot_longer', type: 'fn', sig: 'pivot_longer(data, cols, names_to, values_to)', desc: 'tidyr: pivot wide to long' },
+  { name: 'pivot_wider', type: 'fn', sig: 'pivot_wider(data, names_from, values_from)', desc: 'tidyr: pivot long to wide' },
+  { name: 'separate', type: 'fn', sig: 'separate(data, col, into, sep)', desc: 'tidyr: split column into multiple' },
+  { name: 'unite', type: 'fn', sig: 'unite(data, col, ..., sep)', desc: 'tidyr: combine columns into one' },
+  { name: 'drop_na', type: 'fn', sig: 'drop_na(data, ...)', desc: 'tidyr: drop rows with NA values' },
+  { name: 'replace_na', type: 'fn', sig: 'replace_na(data, replace)', desc: 'tidyr: replace NAs with values' },
+  { name: 'fill', type: 'fn', sig: 'fill(data, ..., .direction)', desc: 'tidyr: fill missing values' },
 ];
 
 export function escapeHtml(str) {
