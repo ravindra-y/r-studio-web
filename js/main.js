@@ -1,4 +1,11 @@
 import { escapeHtml } from './autocomplete.js';
+import {
+  escapeRString,
+  formatBytes,
+  isCsvFilename,
+  parseCsv,
+  toSafeRVarName,
+} from './csv-utils.js';
 import { EditorManager } from './editor.js';
 import { WebRRunner } from './webr-runner.js';
 
@@ -17,6 +24,20 @@ const plotsBadge = $('plots-badge');
 
 const envTableBody = $('env-table-body');
 const envBadge = $('env-badge');
+
+const filesBadge = $('files-badge');
+const filesCwdLabel = $('files-cwd-label');
+const filesTableBody = $('files-table-body');
+const filesDropzone = $('files-dropzone');
+const dropOverlay = $('drop-overlay');
+
+const csvViewerModal = $('csv-viewer-modal');
+const csvModalTitle = $('csv-modal-title');
+const csvModalMeta = $('csv-modal-meta');
+const csvSearchInput = $('csv-search-input');
+const csvModalThead = $('csv-modal-thead');
+const csvModalTbody = $('csv-modal-tbody');
+const csvModalFooterText = $('csv-modal-footer-text');
 
 const customPkgForm = $('custom-pkg-form');
 const customPkgInput = $('custom-pkg-input');
@@ -39,6 +60,10 @@ const shortcutsModal = $('shortcuts-modal');
 let plotCount = 0;
 const replHistory = [];
 let replHistoryIdx = -1;
+let workspaceFiles = [];
+let pendingCsvSync = null;
+let csvSyncTimer = null;
+let activeCsvViewerState = null;
 
 // =============================================================================
 // UI HELPERS (Status, Toasts, Output Tabs, Console, Plots, Env, Packages)
@@ -114,7 +139,11 @@ function appendConsole(text, type = 'stdout', { isClearedPlaceholder = false } =
   } else {
     pre.classList.add('text-[#f4f4f5]');
   }
-  pre.textContent = text;
+  if (text === '' || text === '\n') {
+    pre.appendChild(document.createElement('br'));
+  } else {
+    pre.textContent = text;
+  }
   consoleOutput.appendChild(pre);
   consoleScroll.scrollTop = consoleScroll.scrollHeight;
 }
@@ -184,14 +213,325 @@ function renderEnvironment({ names, classes, details }) {
 
   envTableBody.innerHTML = '';
   for (let i = 0; i < names.length; i++) {
+    const objName = names[i];
+    const objClass = classes[i] || '';
+    const isTabular = /\b(data\.frame|tbl_df|tbl|data\.table|matrix)\b/.test(objClass);
     const tr = document.createElement('tr');
     tr.className = 'hover:bg-elevated/60 transition';
     tr.innerHTML = `
-      <td class="py-2 px-3 text-[#22c55e] font-medium">${escapeHtml(names[i])}</td>
-      <td class="py-2 px-3 text-white">${escapeHtml(classes[i] || '')}</td>
-      <td class="py-2 px-3 text-neutral-400 truncate max-w-[220px]">${escapeHtml(details[i] || '')}</td>
+      <td class="py-2 px-3 text-[#22c55e] font-medium">${escapeHtml(objName)}</td>
+      <td class="py-2 px-3 text-white">${escapeHtml(objClass)}</td>
+      <td class="py-2 px-3 text-neutral-400">
+        <div class="flex items-center justify-between gap-2">
+          <span class="truncate max-w-[180px]">${escapeHtml(details[i] || '')}</span>
+        </div>
+      </td>
     `;
+    if (isTabular) {
+      const exportBtn = document.createElement('button');
+      exportBtn.type = 'button';
+      exportBtn.textContent = 'Export .csv';
+      exportBtn.title = `Write ${objName}.csv into workspace`;
+      exportBtn.className =
+        'px-2 py-0.5 rounded bg-elevated hover:bg-[#1c1c1c] border border-borderdark text-[11px] text-sky-300 hover:text-sky-200 transition cursor-pointer shrink-0';
+      exportBtn.addEventListener('click', () => exportObjectToCsv(objName));
+      tr.querySelector('td:last-child > div').appendChild(exportBtn);
+    }
     envTableBody.appendChild(tr);
+  }
+}
+
+// =============================================================================
+// WORKSPACE FILES & CSV WORKFLOWS
+// =============================================================================
+function triggerDownload(filename, data, mimeType = 'text/plain;charset=utf-8') {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function flushCsvSync() {
+  if (csvSyncTimer) {
+    clearTimeout(csvSyncTimer);
+    csvSyncTimer = null;
+  }
+  if (pendingCsvSync) {
+    const { name, content } = pendingCsvSync;
+    pendingCsvSync = null;
+    await runner.writeFile(name, content, { refresh: !runner.running });
+  }
+}
+
+function scheduleCsvSync(name, content) {
+  pendingCsvSync = { name, content };
+  if (csvSyncTimer) clearTimeout(csvSyncTimer);
+  csvSyncTimer = setTimeout(() => {
+    flushCsvSync();
+  }, 300);
+}
+
+async function runRCodeWithCsvSync(code, fromRepl = false) {
+  await flushCsvSync();
+  return runner.runCode(code, fromRepl);
+}
+
+async function loadCsvIntoR(filename) {
+  await flushCsvSync();
+  const varName = toSafeRVarName(filename);
+  const safeFile = escapeRString(filename);
+  const readerFn = filename.toLowerCase().endsWith('.tsv') ? 'read.delim' : 'read.csv';
+  await runner.runCode(`${varName} <- ${readerFn}("${safeFile}")\nstr(${varName})`, true);
+  showToast(`Loaded ${filename} as ${varName}`, 'success');
+}
+
+async function exportObjectToCsv(objName) {
+  const outName = `${objName}.csv`;
+  const safeOut = escapeRString(outName);
+  await runner.runCode(`write.csv(${objName}, "${safeOut}", row.names = FALSE)`, true);
+  switchOutputTab('files');
+  showToast(`Exported ${outName}`, 'success');
+}
+
+async function downloadWorkspaceFile(filename) {
+  await flushCsvSync();
+  const bytes = await runner.readFile(filename);
+  if (!bytes) {
+    showToast(`Could not read ${filename}`, 'error');
+    return;
+  }
+  const mime = isCsvFilename(filename) ? 'text/csv;charset=utf-8' : 'application/octet-stream';
+  triggerDownload(filename, bytes, mime);
+  showToast(`Downloaded ${filename}`, 'success');
+}
+
+async function editWorkspaceFile(filename) {
+  await flushCsvSync();
+  const text = await runner.readTextFile(filename);
+  editor.openOrUpdateTab(filename, text);
+  showToast(`Opened ${filename} in editor`, 'success');
+}
+
+function renderCsvModalTable(filterQuery = '') {
+  if (!activeCsvViewerState) return;
+  const { headers, rows, totalRows, truncated } = activeCsvViewerState;
+  const q = filterQuery.trim().toLowerCase();
+
+  csvModalThead.innerHTML = '';
+  const headTr = document.createElement('tr');
+  const rowNumTh = document.createElement('th');
+  rowNumTh.className = 'py-2 px-2.5 text-neutral-500 font-medium border-r border-borderdark w-10 text-right';
+  rowNumTh.textContent = '#';
+  headTr.appendChild(rowNumTh);
+
+  headers.forEach((h, idx) => {
+    const th = document.createElement('th');
+    th.className = 'py-2 px-3 font-semibold text-sky-300 whitespace-nowrap border-r border-borderdark/60 last:border-r-0';
+    th.textContent = h || `V${idx + 1}`;
+    headTr.appendChild(th);
+  });
+  csvModalThead.appendChild(headTr);
+
+  const filtered = q
+    ? rows.filter((r) => r.some((cell) => String(cell).toLowerCase().includes(q)))
+    : rows;
+
+  csvModalTbody.innerHTML = '';
+  if (filtered.length === 0) {
+    const emptyTr = document.createElement('tr');
+    emptyTr.innerHTML = `<td colspan="${headers.length + 1}" class="py-8 text-center text-neutral-500 font-sans">No matching rows.</td>`;
+    csvModalTbody.appendChild(emptyTr);
+  } else {
+    const frag = document.createDocumentFragment();
+    filtered.forEach((row, idx) => {
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-elevated/60 transition';
+
+      const numTd = document.createElement('td');
+      numTd.className = 'py-1.5 px-2.5 text-neutral-500 border-r border-borderdark text-right select-none';
+      numTd.textContent = String(idx + 1);
+      tr.appendChild(numTd);
+
+      for (let c = 0; c < headers.length; c++) {
+        const td = document.createElement('td');
+        td.className = 'py-1.5 px-3 whitespace-nowrap max-w-[260px] truncate border-r border-borderdark/40 last:border-r-0';
+        const val = row[c] ?? '';
+        td.textContent = val;
+        if (val.length > 32) td.title = val;
+        tr.appendChild(td);
+      }
+      frag.appendChild(tr);
+    });
+    csvModalTbody.appendChild(frag);
+  }
+
+  const colCount = headers.length;
+  csvModalMeta.textContent = `${totalRows} row${totalRows === 1 ? '' : 's'} × ${colCount} col${colCount === 1 ? '' : 's'}`;
+  const notes = [];
+  if (q) notes.push(`Showing ${filtered.length} matching rows`);
+  if (truncated) notes.push(`Preview limited to first ${rows.length} of ${totalRows} rows`);
+  csvModalFooterText.textContent = notes.join(' • ') || 'Full preview loaded';
+}
+
+async function openCsvViewer(filename) {
+  await flushCsvSync();
+  let text = '';
+  const openTab = editor.tabs.find((t) => t.name === filename);
+  if (openTab && !runner.ready) {
+    text = openTab.content;
+  } else {
+    text = await runner.readTextFile(filename);
+  }
+  const delimiter = filename.toLowerCase().endsWith('.tsv') ? '\t' : ',';
+  const parsed = parseCsv(text, { delimiter, maxRows: 500 });
+  activeCsvViewerState = { filename, ...parsed };
+  csvModalTitle.textContent = filename;
+  csvSearchInput.value = '';
+  renderCsvModalTable('');
+  csvViewerModal.classList.remove('hidden');
+}
+
+function closeCsvViewer() {
+  csvViewerModal.classList.add('hidden');
+  activeCsvViewerState = null;
+}
+
+function createActionBtn(label, onClick, variant = 'default') {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = label;
+  const cls =
+    variant === 'primary'
+      ? 'bg-[#22c55e]/15 hover:bg-[#22c55e]/25 border-[#22c55e]/40 text-[#22c55e]'
+      : variant === 'danger'
+      ? 'bg-red-950/50 hover:bg-red-900/50 border-red-900/50 text-red-300'
+      : 'bg-elevated hover:bg-[#1c1c1c] border-borderdark text-neutral-300 hover:text-white';
+  btn.className = `px-2 py-1 rounded border text-[11px] font-sans transition cursor-pointer ${cls}`;
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function renderFiles({ cwd, files }) {
+  workspaceFiles = files;
+  if (cwd) filesCwdLabel.textContent = cwd;
+  filesBadge.textContent = String(files.length);
+  filesBadge.classList.toggle('hidden', files.length === 0);
+
+  if (files.length === 0) {
+    filesTableBody.innerHTML =
+      '<tr><td colspan="3" class="py-8 text-center text-neutral-500 font-sans">No files in working directory. Upload a local .csv or run write.csv() in R.</td></tr>';
+    return;
+  }
+
+  filesTableBody.innerHTML = '';
+  files.forEach((file) => {
+    const isCsv = isCsvFilename(file.name);
+    const isText = isCsv || /\.(r|txt|md|json|log)$/i.test(file.name);
+    const tr = document.createElement('tr');
+    tr.className = 'hover:bg-elevated/60 transition';
+
+    const nameTd = document.createElement('td');
+    nameTd.className = 'py-2 px-3';
+    const nameBtn = document.createElement('button');
+    nameBtn.type = 'button';
+    nameBtn.className = 'flex items-center gap-2 text-left hover:underline cursor-pointer max-w-[200px]';
+    const badge = document.createElement('span');
+    badge.className = isCsv
+      ? 'px-1.5 py-0.5 text-[10px] rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 shrink-0'
+      : 'px-1.5 py-0.5 text-[10px] rounded bg-elevated text-neutral-400 border border-borderdark shrink-0';
+    badge.textContent = isCsv ? (file.name.toLowerCase().endsWith('.tsv') ? 'TSV' : 'CSV') : 'FILE';
+    const nameSpan = document.createElement('span');
+    nameSpan.className = isCsv ? 'text-sky-300 truncate' : 'text-neutral-200 truncate';
+    nameSpan.textContent = file.name;
+    nameBtn.appendChild(badge);
+    nameBtn.appendChild(nameSpan);
+    if (isCsv) nameBtn.addEventListener('click', () => openCsvViewer(file.name));
+    else if (isText) nameBtn.addEventListener('click', () => editWorkspaceFile(file.name));
+    nameTd.appendChild(nameBtn);
+
+    const sizeTd = document.createElement('td');
+    sizeTd.className = 'py-2 px-3 text-neutral-400 whitespace-nowrap';
+    sizeTd.textContent = formatBytes(file.size);
+
+    const actionsTd = document.createElement('td');
+    actionsTd.className = 'py-2 px-3';
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'flex items-center justify-end gap-1 flex-wrap';
+
+    if (isCsv) {
+      actionsWrap.appendChild(createActionBtn('View', () => openCsvViewer(file.name)));
+      actionsWrap.appendChild(createActionBtn('Load', () => loadCsvIntoR(file.name), 'primary'));
+    }
+    if (isText) {
+      actionsWrap.appendChild(createActionBtn('Edit', () => editWorkspaceFile(file.name)));
+    }
+    actionsWrap.appendChild(createActionBtn('Download', () => downloadWorkspaceFile(file.name)));
+    actionsWrap.appendChild(
+      createActionBtn(
+        '✕',
+        async () => {
+          const ok = await runner.deleteFile(file.name);
+          if (ok) showToast(`Deleted ${file.name}`);
+        },
+        'danger'
+      )
+    );
+
+    actionsTd.appendChild(actionsWrap);
+    tr.appendChild(nameTd);
+    tr.appendChild(sizeTd);
+    tr.appendChild(actionsTd);
+    filesTableBody.appendChild(tr);
+  });
+}
+
+async function handleLocalFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+
+  let csvCount = 0;
+  let rCount = 0;
+
+  for (const file of files) {
+    const looksCsv =
+      isCsvFilename(file.name) ||
+      file.type === 'text/csv' ||
+      file.type === 'text/tab-separated-values';
+
+    if (looksCsv) {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const ok = await runner.writeFile(file.name, bytes);
+      if (ok) {
+        csvCount++;
+        const readerFn = file.name.toLowerCase().endsWith('.tsv') ? 'read.delim' : 'read.csv';
+        appendConsole(
+          `Mounted local file "${file.name}" (${formatBytes(file.size)}) -> ${readerFn}("${escapeRString(file.name)}")`,
+          'muted'
+        );
+        const existingTab = editor.tabs.find((t) => t.name === file.name);
+        if (existingTab) {
+          editor.openOrUpdateTab(file.name, new TextDecoder('utf-8').decode(bytes));
+        }
+      }
+    } else {
+      const text = await file.text();
+      editor.openOrUpdateTab(file.name, text);
+      rCount++;
+    }
+  }
+
+  if (csvCount > 0) {
+    switchOutputTab('files');
+    showToast(
+      `Loaded ${csvCount} local CSV file${csvCount > 1 ? 's' : ''} into WebR`,
+      'success'
+    );
+  } else if (rCount > 0) {
+    showToast(`Opened ${rCount} file${rCount > 1 ? 's' : ''} in editor`, 'success');
   }
 }
 
@@ -252,6 +592,7 @@ const runner = new WebRRunner({
     renderQuickPackages();
     await refreshInstalledPackages();
     await runner.refreshEnvironment();
+    await runner.refreshFiles();
   },
   onOutput: (text, type) => {
     appendConsole(text, type);
@@ -259,6 +600,7 @@ const runner = new WebRRunner({
   },
   onPlot: appendPlots,
   onEnvUpdate: renderEnvironment,
+  onFilesUpdate: renderFiles,
   onExecTime: (label) => {
     execTimeLabel.textContent = label;
   },
@@ -282,11 +624,17 @@ const editor = new EditorManager({
   container: $('editor-container'),
   tabsContainer: $('file-tabs-bar'),
   activeTabLabel,
-  onRunCode: (code) => runner.runCode(code, false),
+  onRunCode: (code) => runRCodeWithCsvSync(code, false),
   onCursorChange: (ln, col) => {
     cursorPosLabel.textContent = `Ln ${ln}, Col ${col}`;
   },
   onOpenFind: openFindBar,
+  onTabChange: (tab) => {
+    $('download-r-btn').textContent = isCsvFilename(tab?.name) ? 'Download .csv' : 'Download .R';
+  },
+  onCsvContentChange: (name, content) => {
+    scheduleCsvSync(name, content);
+  },
   onToast: showToast,
 });
 
@@ -298,28 +646,99 @@ $('run-sel-btn').addEventListener('click', () => editor.runSelectionOrLine());
 $('add-tab-btn').addEventListener('click', () => editor.addTab());
 
 $('upload-r-btn').addEventListener('click', () => $('upload-r-input').click());
-$('upload-r-input').addEventListener('change', (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    editor.addTab(file.name, String(reader.result || ''));
-    showToast(`Loaded ${file.name}`, 'success');
-  };
-  reader.readAsText(file);
+$('upload-r-input').addEventListener('change', async (e) => {
+  await handleLocalFiles(e.target.files);
   e.target.value = '';
+});
+
+$('upload-csv-btn').addEventListener('click', () => $('upload-csv-input').click());
+$('files-upload-csv-btn').addEventListener('click', () => $('upload-csv-input').click());
+$('upload-csv-input').addEventListener('change', async (e) => {
+  await handleLocalFiles(e.target.files);
+  e.target.value = '';
+});
+
+filesDropzone.addEventListener('click', () => $('upload-csv-input').click());
+
+$('new-csv-btn').addEventListener('click', async () => {
+  const existingNames = new Set([
+    ...workspaceFiles.map((f) => f.name),
+    ...editor.tabs.map((t) => t.name),
+  ]);
+  let idx = 1;
+  let name = 'data.csv';
+  while (existingNames.has(name)) {
+    idx++;
+    name = `data_${idx}.csv`;
+  }
+  const starter = 'id,name,value\n1,Alpha,10\n2,Beta,20\n3,Gamma,30\n';
+  await runner.writeFile(name, starter);
+  editor.openOrUpdateTab(name, starter);
+  showToast(`Created ${name}`, 'success');
+});
+
+$('refresh-files-btn').addEventListener('click', () => runner.refreshFiles());
+
+// CSV Viewer Modal
+$('close-csv-modal-btn').addEventListener('click', closeCsvViewer);
+csvViewerModal.addEventListener('click', (e) => {
+  if (e.target === csvViewerModal) closeCsvViewer();
+});
+csvSearchInput.addEventListener('input', () => {
+  renderCsvModalTable(csvSearchInput.value);
+});
+$('csv-modal-load-btn').addEventListener('click', async () => {
+  if (!activeCsvViewerState) return;
+  const fname = activeCsvViewerState.filename;
+  closeCsvViewer();
+  await loadCsvIntoR(fname);
+});
+$('csv-modal-edit-btn').addEventListener('click', async () => {
+  if (!activeCsvViewerState) return;
+  const fname = activeCsvViewerState.filename;
+  closeCsvViewer();
+  await editWorkspaceFile(fname);
+});
+$('csv-modal-download-btn').addEventListener('click', async () => {
+  if (!activeCsvViewerState) return;
+  await downloadWorkspaceFile(activeCsvViewerState.filename);
+});
+
+// Global & Dropzone Drag-and-Drop for local .csv / .R files
+let dragDepth = 0;
+const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+
+window.addEventListener('dragenter', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  dropOverlay.classList.remove('hidden');
+});
+
+window.addEventListener('dragover', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+});
+
+window.addEventListener('dragleave', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropOverlay.classList.add('hidden');
+});
+
+window.addEventListener('drop', async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.classList.add('hidden');
+  await handleLocalFiles(e.dataTransfer?.files);
 });
 
 $('download-r-btn').addEventListener('click', () => {
   const tab = editor.getActiveTab();
   const filename = tab ? tab.name : 'script.R';
-  const blob = new Blob([editor.getCode()], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  const mime = isCsvFilename(filename) ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
+  triggerDownload(filename, editor.getCode(), mime);
   showToast(`Downloaded ${filename}`, 'success');
 });
 
@@ -394,8 +813,12 @@ shortcutsModal.addEventListener('click', (e) => {
   if (e.target === shortcutsModal) shortcutsModal.classList.add('hidden');
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !shortcutsModal.classList.contains('hidden')) {
-    shortcutsModal.classList.add('hidden');
+  if (e.key === 'Escape') {
+    if (!csvViewerModal.classList.contains('hidden')) {
+      closeCsvViewer();
+    } else if (!shortcutsModal.classList.contains('hidden')) {
+      shortcutsModal.classList.add('hidden');
+    }
   }
 });
 
@@ -416,7 +839,7 @@ replForm.addEventListener('submit', (e) => {
   replHistory.push(expr);
   replHistoryIdx = replHistory.length;
   replInput.value = '';
-  runner.runCode(expr, true);
+  runRCodeWithCsvSync(expr, true);
 });
 
 replInput.addEventListener('keydown', (e) => {

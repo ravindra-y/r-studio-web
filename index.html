@@ -74,8 +74,15 @@
         Upload .R
       </button>
 
-      <!-- Download .R -->
-      <button id="download-r-btn" type="button" title="Download Active .R File"
+      <!-- Upload Local .csv -->
+      <input id="upload-csv-input" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" multiple class="hidden" />
+      <button id="upload-csv-btn" type="button" title="Upload Local .csv File(s) into WebR Workspace"
+        class="px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-[#1a1a1a] border border-borderdark text-xs text-sky-300 hover:text-sky-200 transition cursor-pointer">
+        Upload .csv
+      </button>
+
+      <!-- Download Active File -->
+      <button id="download-r-btn" type="button" title="Download Active File"
         class="px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-[#1a1a1a] border border-borderdark text-xs text-neutral-300 hover:text-white transition cursor-pointer">
         Download .R
       </button>
@@ -179,6 +186,11 @@
             <span>Environment</span>
             <span id="env-badge" class="hidden px-1.5 py-0.5 text-[10px] font-mono rounded-full bg-elevated text-neutral-300 border border-borderdark">0</span>
           </button>
+          <button data-tab="files" type="button"
+            class="out-tab-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-white transition cursor-pointer">
+            <span>Files</span>
+            <span id="files-badge" class="hidden px-1.5 py-0.5 text-[10px] font-mono rounded-full bg-sky-500/20 text-sky-400 border border-sky-500/30">0</span>
+          </button>
           <button data-tab="packages" type="button"
             class="out-tab-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-white transition cursor-pointer">
             <span>Packages</span>
@@ -265,7 +277,59 @@
         </div>
       </div>
 
-      <!-- TAB 4: PACKAGES -->
+      <!-- TAB 4: FILES (CSV & WORKSPACE FILES) -->
+      <div id="panel-files" class="out-panel hidden flex-1 overflow-auto p-4 bg-pureblack space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Workspace Files</h2>
+            <p class="text-xs text-neutral-500">Working dir: <code id="files-cwd-label" class="text-neutral-300">/home/web_user</code></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="files-upload-csv-btn" type="button"
+              class="bg-[#22c55e] hover:bg-emerald-400 text-black font-semibold text-xs px-3 py-1.5 rounded-lg transition cursor-pointer">
+              + Upload .csv
+            </button>
+            <button id="new-csv-btn" type="button"
+              class="bg-elevated hover:bg-[#1c1c1c] text-neutral-200 text-xs px-3 py-1.5 rounded-lg border border-borderdark transition cursor-pointer">
+              New .csv
+            </button>
+            <button id="refresh-files-btn" type="button"
+              class="bg-elevated hover:bg-[#1c1c1c] text-neutral-200 text-xs px-3 py-1.5 rounded-lg border border-borderdark transition cursor-pointer">
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <!-- Local CSV Drag & Drop Zone -->
+        <div id="files-dropzone"
+          class="border border-dashed border-borderdark hover:border-sky-500/60 bg-surface/70 rounded-xl px-4 py-3 text-center transition cursor-pointer">
+          <p class="text-xs text-neutral-300">
+            Drop local <code class="text-sky-400">.csv</code> / <code class="text-sky-400">.tsv</code> files here or click to browse
+          </p>
+          <p class="text-[11px] text-neutral-500 mt-0.5">
+            Mounted directly in WebR so <code class="text-[#22c55e]">read.csv("filename.csv")</code> works immediately.
+          </p>
+        </div>
+
+        <div class="bg-surface border border-borderdark rounded-xl overflow-hidden">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-elevated border-b border-borderdark text-neutral-400 font-medium">
+                <th class="py-2 px-3">File</th>
+                <th class="py-2 px-3">Size</th>
+                <th class="py-2 px-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="files-table-body" class="divide-y divide-borderdark font-mono">
+              <tr>
+                <td colspan="3" class="py-8 text-center text-neutral-500 font-sans">No files in workspace yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 5: PACKAGES -->
       <div id="panel-packages" class="out-panel hidden flex-1 overflow-auto p-4 bg-pureblack space-y-4">
         <div class="bg-surface border border-borderdark rounded-xl p-4">
           <h2 class="text-sm font-semibold text-white mb-1">Install R Package (WebR CRAN)</h2>
@@ -298,6 +362,14 @@
       </div>
     </section>
   </main>
+
+  <!-- Global Drag & Drop Overlay -->
+  <div id="drop-overlay" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm border-2 border-dashed border-[#22c55e] flex items-center justify-center pointer-events-none">
+    <div class="bg-surface border border-borderdark rounded-2xl px-6 py-4 text-center shadow-2xl">
+      <p class="text-sm font-semibold text-white">Drop local files to load</p>
+      <p class="text-xs text-neutral-400 mt-1"><code class="text-sky-400">.csv</code> / <code class="text-sky-400">.tsv</code> mount into WebR workspace &bull; <code class="text-[#22c55e]">.R</code> opens in editor</p>
+    </div>
+  </div>
 
   <!-- ==================== BOTTOM STATUS BAR ==================== -->
   <footer class="bg-surface border-t border-borderdark px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-400 shrink-0">
@@ -360,6 +432,48 @@
         </div>
       </div>
       <p class="mt-4 text-[11px] text-neutral-500">Tip: On macOS, use <code class="text-neutral-300">Cmd</code> in place of <code class="text-neutral-300">Ctrl</code>. Typing 2+ letters automatically triggers R IntelliSense.</p>
+    </div>
+  </div>
+
+  <!-- ==================== CSV TABLE VIEWER MODAL ==================== -->
+  <div id="csv-viewer-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+    <div class="bg-surface border border-borderdark rounded-2xl max-w-5xl w-full max-h-[86vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-elevated border-b border-borderdark flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="px-2 py-0.5 text-[10px] font-mono font-semibold rounded bg-sky-500/15 text-sky-400 border border-sky-500/30">CSV</span>
+          <h3 id="csv-modal-title" class="text-sm font-mono font-semibold text-white truncate">data.csv</h3>
+          <span id="csv-modal-meta" class="text-[11px] font-mono text-neutral-400"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <input id="csv-search-input" type="text" placeholder="Filter rows..."
+            class="bg-pureblack border border-borderdark rounded-md px-2.5 py-1 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-sky-400 font-mono w-36 sm:w-44" />
+          <button id="csv-modal-load-btn" type="button"
+            class="px-2.5 py-1 rounded-md bg-[#22c55e] hover:bg-emerald-400 text-black font-semibold text-xs transition cursor-pointer">
+            Load in R
+          </button>
+          <button id="csv-modal-edit-btn" type="button"
+            class="px-2.5 py-1 rounded-md bg-surface hover:bg-[#1c1c1c] border border-borderdark text-xs text-neutral-200 transition cursor-pointer">
+            Edit Raw
+          </button>
+          <button id="csv-modal-download-btn" type="button"
+            class="px-2.5 py-1 rounded-md bg-surface hover:bg-[#1c1c1c] border border-borderdark text-xs text-neutral-200 transition cursor-pointer">
+            Download
+          </button>
+          <button id="close-csv-modal-btn" type="button" class="ml-1 px-2 py-1 text-neutral-400 hover:text-white cursor-pointer">&#10005;</button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-auto bg-pureblack">
+        <table class="w-full text-left border-collapse text-xs font-mono">
+          <thead id="csv-modal-thead" class="sticky top-0 z-10 bg-elevated border-b border-borderdark text-neutral-300"></thead>
+          <tbody id="csv-modal-tbody" class="divide-y divide-borderdark/70 text-neutral-200"></tbody>
+        </table>
+      </div>
+
+      <div id="csv-modal-footer" class="px-4 py-2 bg-elevated border-t border-borderdark text-[11px] font-mono text-neutral-400 flex items-center justify-between shrink-0">
+        <span id="csv-modal-footer-text"></span>
+        <span class="text-neutral-500">Esc to close</span>
+      </div>
     </div>
   </div>
 

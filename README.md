@@ -12,7 +12,8 @@ A 100% client-side, zero-backend R Compiler and IDE powered by **WebR (R compile
   - Clean empty-state placeholder with shortcut hints (no forced boilerplate code).
 - **Interactive R Console & REPL**: Captures `stdout`, `stderr`, warnings, execution timing (`ms`), and supports command history (`Up`/`Down`).
 - **Live Plots Viewer**: Automatically renders base R and `ggplot2` graphics with plot counter badge and one-click PNG download.
-- **Global Environment Inspector**: Live `.GlobalEnv` table showing object names, classes, and dimensions/previews with refresh and clear actions.
+- **Global Environment Inspector**: Live `.GlobalEnv` table showing object names, classes, and dimensions/previews with one-click CSV export for tabular objects, plus refresh and clear actions.
+- **Workspace Files & Local `.csv` Support**: Upload local `.csv` / `.tsv` files (via **Upload .csv** or drag-and-drop) directly into WebR's working directory for `read.csv()`, create/edit `.csv` tabs with auto-sync, inspect data in the interactive CSV Table Viewer, load datasets into R with one click, and download `.csv` files created by `write.csv()`.
 - **WebAssembly CRAN Package Manager**: Install Wasm-compiled packages from `repo.r-wasm.org` via custom search or one-click popular chips (`ggplot2`, `dplyr`, `tidyr`, `jsonlite`, `stringr`, `MASS`, `lattice`), plus an installed packages list.
 
 ## Project Structure
@@ -27,9 +28,10 @@ r-studio-web/
 │   └── styles.css        # Custom scrollbars, pure-black CodeMirror theme, IntelliSense & splitter styles
 ├── js/
 │   ├── autocomplete.js   # R IntelliSense dictionary + local symbol extraction
+│   ├── csv-utils.js      # RFC-4180 CSV parser, byte formatting, R identifier helpers
 │   ├── editor.js         # Multi-tab CodeMirror 5 manager, Find & Replace, shortcuts
-│   ├── webr-runner.js    # WebR WebAssembly engine, graphics capture, CRAN packages, env inspector
-│   └── main.js           # UI wiring, REPL history, plots, environment, packages, toasts
+│   ├── webr-runner.js    # WebR WebAssembly engine, VFS file I/O, graphics capture, CRAN packages, env inspector
+│   └── main.js           # UI wiring, REPL history, plots, environment, files/CSV viewer, packages, toasts
 ├── index.html            # Main application layout and CDN dependencies
 └── README.md
 ```

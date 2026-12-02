@@ -1,12 +1,13 @@
 const WEBR_CDN_URL = 'https://webr.r-wasm.org/latest/webr.mjs';
 
 export class WebRRunner {
-  constructor({ onStatus, onReady, onOutput, onPlot, onEnvUpdate, onExecTime, onToast }) {
+  constructor({ onStatus, onReady, onOutput, onPlot, onEnvUpdate, onFilesUpdate, onExecTime, onToast }) {
     this.onStatus = onStatus;
     this.onReady = onReady;
     this.onOutput = onOutput;
     this.onPlot = onPlot;
     this.onEnvUpdate = onEnvUpdate;
+    this.onFilesUpdate = onFilesUpdate;
     this.onExecTime = onExecTime;
     this.onToast = onToast;
 
@@ -14,6 +15,8 @@ export class WebRRunner {
     this.ready = false;
     this.running = false;
     this.pendingCode = null;
+    this.pendingFiles = [];
+    this.cwd = '/home/web_user';
   }
 
   async init() {
@@ -25,7 +28,21 @@ export class WebRRunner {
       await this.webR.init();
       await this.webR.evalRVoid('webr::shim_install()');
 
+      try {
+        const cwdObj = await this.webR.evalRString('getwd()');
+        if (cwdObj) this.cwd = cwdObj;
+      } catch (_) {}
+
       this.ready = true;
+
+      if (this.pendingFiles.length > 0) {
+        const queuedFiles = this.pendingFiles;
+        this.pendingFiles = [];
+        for (const item of queuedFiles) {
+          await this.writeFile(item.name, item.data, { refresh: false });
+        }
+      }
+
       this.onStatus('ready', 'Ready');
       await this.onReady?.();
 
@@ -97,6 +114,7 @@ export class WebRRunner {
       this.running = false;
       this.onStatus('ready', 'Ready');
       await this.refreshEnvironment();
+      await this.refreshFiles();
     }
   }
 
@@ -185,6 +203,127 @@ export class WebRRunner {
       this.onToast?.('Global environment cleared');
     } catch (_) {
       this.onToast?.('Could not clear environment', 'error');
+    }
+  }
+
+  resolvePath(filename) {
+    const cleanName = String(filename || '').split(/[\\/]/).pop();
+    const base = this.cwd.endsWith('/') ? this.cwd.slice(0, -1) : this.cwd;
+    return `${base}/${cleanName}`;
+  }
+
+  async writeFile(filename, data, { refresh = true } = {}) {
+    const cleanName = String(filename || '').split(/[\\/]/).pop();
+    if (!cleanName) return false;
+
+    const bytes =
+      data instanceof Uint8Array
+        ? data
+        : new TextEncoder().encode(typeof data === 'string' ? data : String(data ?? ''));
+
+    if (!this.ready) {
+      const existingIdx = this.pendingFiles.findIndex((f) => f.name === cleanName);
+      if (existingIdx >= 0) this.pendingFiles[existingIdx].data = bytes;
+      else this.pendingFiles.push({ name: cleanName, data: bytes });
+      this.onFilesUpdate?.({
+        cwd: this.cwd,
+        files: this.pendingFiles.map((f) => ({ name: f.name, size: f.data.byteLength, isDir: false })),
+      });
+      return true;
+    }
+
+    try {
+      await this.webR.FS.writeFile(this.resolvePath(cleanName), bytes);
+      if (refresh && !this.running) {
+        await this.refreshFiles();
+      }
+      return true;
+    } catch (err) {
+      this.onToast?.(`Failed to write ${cleanName}: ${err?.message || err}`, 'error');
+      return false;
+    }
+  }
+
+  async readFile(filename) {
+    const cleanName = String(filename || '').split(/[\\/]/).pop();
+    if (!this.ready) {
+      const pending = this.pendingFiles.find((f) => f.name === cleanName);
+      return pending ? pending.data : null;
+    }
+    return await this.webR.FS.readFile(this.resolvePath(cleanName));
+  }
+
+  async readTextFile(filename) {
+    const bytes = await this.readFile(filename);
+    if (!bytes) return '';
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  async deleteFile(filename) {
+    const cleanName = String(filename || '').split(/[\\/]/).pop();
+    if (!this.ready) {
+      this.pendingFiles = this.pendingFiles.filter((f) => f.name !== cleanName);
+      this.onFilesUpdate?.({
+        cwd: this.cwd,
+        files: this.pendingFiles.map((f) => ({ name: f.name, size: f.data.byteLength, isDir: false })),
+      });
+      return true;
+    }
+    try {
+      await this.webR.FS.unlink(this.resolvePath(cleanName));
+      if (!this.running) await this.refreshFiles();
+      return true;
+    } catch (err) {
+      this.onToast?.(`Could not delete ${cleanName}: ${err?.message || err}`, 'error');
+      return false;
+    }
+  }
+
+  async refreshFiles() {
+    if (!this.ready) return;
+    let shelter = null;
+    try {
+      shelter = await new this.webR.Shelter();
+      const rCode = `
+        (function() {
+          cwd <- getwd()
+          items <- sort(list.files(cwd, all.files = FALSE))
+          if (length(items) == 0) {
+            return(list(cwd = cwd, names = character(0), sizes = numeric(0), isDir = logical(0)))
+          }
+          info <- file.info(file.path(cwd, items))
+          list(
+            cwd = cwd,
+            names = items,
+            sizes = as.numeric(ifelse(is.na(info$size), 0, info$size)),
+            isDir = as.logical(ifelse(is.na(info$isdir), FALSE, info$isdir))
+          )
+        })()
+      `;
+      const res = await shelter.evalR(rCode);
+      const js = await res.toJs();
+
+      const cwd = js.values?.[0]?.values?.[0] || this.cwd;
+      const names = js.values?.[1]?.values || [];
+      const sizes = js.values?.[2]?.values || [];
+      const isDir = js.values?.[3]?.values || [];
+      this.cwd = cwd;
+
+      const files = names
+        .map((name, idx) => ({
+          name,
+          size: Number(sizes[idx] || 0),
+          isDir: Boolean(isDir[idx]),
+        }))
+        .filter((f) => !f.isDir);
+
+      this.onFilesUpdate?.({ cwd, files });
+    } catch (_) {
+      // ignore transient errors
+    } finally {
+      if (shelter) {
+        try { await shelter.purge(); } catch (_) {}
+      }
     }
   }
 }

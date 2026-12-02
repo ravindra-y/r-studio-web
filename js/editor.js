@@ -1,19 +1,36 @@
 import { rHintProvider } from './autocomplete.js';
+import { isCsvFilename } from './csv-utils.js';
 
 const EDITOR_PLACEHOLDER = `# Write your R code here...
 # Ctrl+Enter: Run line/selection  |  Ctrl+Shift+Enter: Run all
 # Ctrl+Space: R IntelliSense      |  Alt+-: <-   |  Ctrl+Shift+M: |>`;
 
+const CSV_PLACEHOLDER = `col1,col2,col3
+1,alpha,10.5
+# Edits in .csv tabs auto-sync to WebR workspace for read.csv()`;
+
 const WRAP_PAIRS = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'" };
 
 export class EditorManager {
-  constructor({ container, tabsContainer, activeTabLabel, onRunCode, onCursorChange, onOpenFind, onToast }) {
+  constructor({
+    container,
+    tabsContainer,
+    activeTabLabel,
+    onRunCode,
+    onCursorChange,
+    onOpenFind,
+    onTabChange,
+    onCsvContentChange,
+    onToast,
+  }) {
     this.container = container;
     this.tabsContainer = tabsContainer;
     this.activeTabLabel = activeTabLabel;
     this.onRunCode = onRunCode;
     this.onCursorChange = onCursorChange;
     this.onOpenFind = onOpenFind;
+    this.onTabChange = onTabChange;
+    this.onCsvContentChange = onCsvContentChange;
     this.onToast = onToast;
 
     this.tabs = [{ id: 'tab-1', name: 'script.R', content: '' }];
@@ -21,9 +38,14 @@ export class EditorManager {
     this.tabCounter = 1;
     this.fontSize = 14;
     this.lineWrapping = false;
+    this.suppressChange = false;
 
     this.initCodeMirror();
     this.renderTabs();
+  }
+
+  isRTab(tab = this.getActiveTab()) {
+    return !isCsvFilename(tab?.name);
   }
 
   initCodeMirror() {
@@ -45,7 +67,9 @@ export class EditorManager {
       indentWithTabs: false,
       lineWrapping: this.lineWrapping,
       extraKeys: {
-        'Ctrl-Space': (editor) => editor.showHint({ hint: rHintProvider, completeSingle: false }),
+        'Ctrl-Space': (editor) => {
+          if (this.isRTab()) editor.showHint({ hint: rHintProvider, completeSingle: false });
+        },
         'Ctrl-Enter': () => this.runSelectionOrLine(),
         'Cmd-Enter': () => this.runSelectionOrLine(),
         'Ctrl-Shift-Enter': () => this.runAll(),
@@ -82,8 +106,9 @@ export class EditorManager {
       }
     });
 
-    // Auto-trigger IntelliSense when typing 2+ letters
+    // Auto-trigger IntelliSense when typing 2+ letters in R tabs
     this.cm.on('inputRead', (editor, change) => {
+      if (!this.isRTab()) return;
       if (change.origin !== '+input') return;
       const ch = change.text[0];
       if (!ch || !/[a-zA-Z0-9_.]/.test(ch)) return;
@@ -103,7 +128,11 @@ export class EditorManager {
 
     this.cm.on('change', () => {
       const tab = this.getActiveTab();
-      if (tab) tab.content = this.cm.getValue();
+      if (!tab) return;
+      tab.content = this.cm.getValue();
+      if (!this.suppressChange && isCsvFilename(tab.name)) {
+        this.onCsvContentChange?.(tab.name, tab.content);
+      }
     });
   }
 
@@ -136,7 +165,11 @@ export class EditorManager {
       }`;
 
       const dot = document.createElement('span');
-      dot.className = `w-1.5 h-1.5 rounded-full ${isActive ? 'bg-[#22c55e]' : 'bg-neutral-600'}`;
+      const isCsv = isCsvFilename(tab.name);
+      const dotColor = isActive
+        ? isCsv ? 'bg-sky-400' : 'bg-[#22c55e]'
+        : 'bg-neutral-600';
+      dot.className = `w-1.5 h-1.5 rounded-full ${dotColor}`;
 
       const label = document.createElement('span');
       label.textContent = tab.name;
@@ -167,13 +200,23 @@ export class EditorManager {
     }
   }
 
+  applyTabToEditor(tab) {
+    const isR = this.isRTab(tab);
+    this.suppressChange = true;
+    this.cm.setOption('mode', isR ? 'r' : null);
+    this.cm.setOption('placeholder', isR ? EDITOR_PLACEHOLDER : CSV_PLACEHOLDER);
+    this.cm.setValue(tab.content);
+    this.suppressChange = false;
+    this.cm.focus();
+    this.renderTabs();
+    this.onTabChange?.(tab);
+  }
+
   switchTab(id) {
     const target = this.tabs.find((t) => t.id === id);
     if (!target) return;
     this.activeTabId = id;
-    this.cm.setValue(target.content);
-    this.cm.focus();
-    this.renderTabs();
+    this.applyTabToEditor(target);
   }
 
   addTab(name, content = '') {
@@ -184,6 +227,18 @@ export class EditorManager {
     this.switchTab(id);
   }
 
+  openOrUpdateTab(name, content = '') {
+    const existing = this.tabs.find((t) => t.name === name);
+    if (existing) {
+      existing.content = content;
+      this.activeTabId = existing.id;
+      this.applyTabToEditor(existing);
+      return existing;
+    }
+    this.addTab(name, content);
+    return this.getActiveTab();
+  }
+
   closeTab(id) {
     if (this.tabs.length <= 1) return;
     const idx = this.tabs.findIndex((t) => t.id === id);
@@ -192,9 +247,10 @@ export class EditorManager {
     if (this.activeTabId === id) {
       const nextTab = this.tabs[Math.max(0, idx - 1)];
       this.activeTabId = nextTab.id;
-      this.cm.setValue(nextTab.content);
+      this.applyTabToEditor(nextTab);
+    } else {
+      this.renderTabs();
     }
-    this.renderTabs();
   }
 
   getCode() {
@@ -202,6 +258,10 @@ export class EditorManager {
   }
 
   runAll() {
+    if (!this.isRTab()) {
+      this.onToast?.('Switch to an .R tab to run code (CSV edits auto-sync to WebR)');
+      return;
+    }
     const code = this.getCode().trim();
     if (!code) {
       this.onToast?.('Editor is empty');
@@ -211,6 +271,10 @@ export class EditorManager {
   }
 
   runSelectionOrLine() {
+    if (!this.isRTab()) {
+      this.onToast?.('Switch to an .R tab to run code (CSV edits auto-sync to WebR)');
+      return;
+    }
     let code = this.cm.getSelection().trim();
     if (!code) {
       const cur = this.cm.getCursor();
