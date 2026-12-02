@@ -1,4 +1,4 @@
-const WEBR_CDN_URL = 'https://webr.r-wasm.org/latest/webr.mjs';
+const WEBR_CDN_URL = 'https://webr.r-wasm.org/v0.6.1/webr.mjs';
 
 /**
  * Returns trimmed non-empty lines that are not standalone `#` comments.
@@ -160,32 +160,86 @@ export class WebRRunner {
 
   async installPackageProgressHooks() {
     const workerJs = String.raw`
-      if (!globalThis.__ideDownloadHooked && typeof Module !== 'undefined' && typeof Module.downloadFileContent === 'function') {
-        globalThis.__ideDownloadHooked = true;
-        const emit = (data) => {
-          try { Module.webr?.channel?.write({ type: 'pkg-progress', data }); } catch (_) {}
-        };
-        globalThis.__ideEmitPkgProgress = emit;
-        const origDownload = Module.downloadFileContent;
-        Module.downloadFileContent = function(url, headers, maxRedirects) {
-          const u = String(url || '');
-          const tgzMatch = u.match(/\/([^/]+?)_[^/]+\.tgz(?:$|\?)/);
-          const isIndex = /\/PACKAGES(?:\.rds|\.gz)?(?:$|\?)/.test(u);
-          if (isIndex) emit({ event: 'fetching-index' });
-          else if (tgzMatch) emit({ event: 'downloading-tgz', pkg: tgzMatch[1] });
-          const res = origDownload.call(this, url, headers, maxRedirects);
-          if (tgzMatch) {
-            const bytes = res && res.response && res.response.byteLength ? res.response.byteLength : 0;
-            emit({
-              event: 'downloaded-tgz',
-              pkg: tgzMatch[1],
-              bytes,
-              ok: Boolean(res && res.status >= 200 && res.status < 300),
+      (() => {
+        if (!globalThis.__ideWasmLinkShim && typeof WebAssembly !== 'undefined') {
+          globalThis.__ideWasmLinkShim = true;
+          const OrigInstance = WebAssembly.Instance;
+          const makeRpowEnvProxy = (envObj, origRpow) => {
+            const readF64 = (ptr) => {
+              const mem = (typeof Module !== 'undefined' && Module.HEAPF64)
+                ? Module.HEAPF64.buffer
+                : envObj.memory?.buffer;
+              if (!mem) return NaN;
+              return new DataView(mem).getFloat64(ptr, true);
+            };
+            // Some CRAN packages (e.g. rmutil's f2c-generated toms614) declare R_pow(double*, double*)
+            // instead of R_pow(double, double), causing a Wasm LinkError at dyn.load() time.
+            const wrappedRpow = function(a, b) {
+              return origRpow(readF64(a), readF64(b));
+            };
+            return new Proxy(envObj, {
+              get(target, prop) {
+                if (prop === 'R_pow') return wrappedRpow;
+                return target[prop];
+              }
             });
-          }
-          return res;
-        };
-      }
+          };
+
+          WebAssembly.Instance = new Proxy(OrigInstance, {
+            construct(target, args, newTarget) {
+              const [mod, importObject] = args;
+              try {
+                return Reflect.construct(target, args, newTarget);
+              } catch (err) {
+                if (
+                  err instanceof WebAssembly.LinkError &&
+                  /R_pow/.test(String(err.message || '')) &&
+                  importObject &&
+                  importObject.env &&
+                  typeof importObject.env.R_pow === 'function'
+                ) {
+                  const origRpow = importObject.env.R_pow;
+                  const patchedImports = new Proxy(importObject, {
+                    get(t, prop) {
+                      if (prop === 'env') return makeRpowEnvProxy(importObject.env, origRpow);
+                      return t[prop];
+                    }
+                  });
+                  return Reflect.construct(target, [mod, patchedImports], newTarget);
+                }
+                throw err;
+              }
+            }
+          });
+        }
+
+        if (!globalThis.__ideDownloadHooked && typeof Module !== 'undefined' && typeof Module.downloadFileContent === 'function') {
+          globalThis.__ideDownloadHooked = true;
+          const emit = (data) => {
+            try { Module.webr?.channel?.write({ type: 'pkg-progress', data }); } catch (_) {}
+          };
+          globalThis.__ideEmitPkgProgress = emit;
+          const origDownload = Module.downloadFileContent;
+          Module.downloadFileContent = function(url, headers, maxRedirects) {
+            const u = String(url || '');
+            const tgzMatch = u.match(/\/([^/]+?)_[^/]+\.tgz(?:$|\?)/);
+            const isIndex = /\/PACKAGES(?:\.rds|\.gz)?(?:$|\?)/.test(u);
+            if (isIndex) emit({ event: 'fetching-index' });
+            else if (tgzMatch) emit({ event: 'downloading-tgz', pkg: tgzMatch[1] });
+            const res = origDownload.call(this, url, headers, maxRedirects);
+            if (tgzMatch) {
+              const bytes = res && res.response && res.response.byteLength ? res.response.byteLength : 0;
+              emit({
+                event: 'downloaded-tgz',
+                pkg: tgzMatch[1],
+                bytes,
+                ok: Boolean(res && res.status >= 200 && res.status < 300),
+              });
+            }
+            return res;
+          };
+        }
+      })();
     `;
 
     await this.webR.evalRVoid(`webr::eval_js(r"-(${workerJs})-")`);
