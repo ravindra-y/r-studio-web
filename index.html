@@ -74,11 +74,13 @@
         Upload .R
       </button>
 
-      <!-- Upload Local .csv -->
-      <input id="upload-csv-input" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" multiple class="hidden" />
-      <button id="upload-csv-btn" type="button" title="Upload Local .csv File(s) into WebR Workspace"
+      <!-- Upload Local Data & Media Files -->
+      <input id="upload-csv-input" type="file"
+        accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.xml,.yaml,.yml,.html,.htm,.parquet,.feather,.rds,.RData,.rda,.png,.jpg,.jpeg,.tif,.tiff,.wav,.mp3,.shp,.dbf,.shx,.prj,.cpg,.geojson,.kml,.sav,.dta,.sas7bdat,.h5,.hdf5,.nc,text/csv,text/tab-separated-values"
+        multiple class="hidden" />
+      <button id="upload-csv-btn" type="button" title="Upload Data, Media, or Workspace Files into WebR"
         class="px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-[#1a1a1a] border border-borderdark text-xs text-sky-300 hover:text-sky-200 transition cursor-pointer">
-        Upload .csv
+        Upload Files
       </button>
 
       <!-- Download Active File -->
@@ -287,7 +289,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <button id="files-upload-csv-btn" type="button"
               class="bg-[#22c55e] hover:bg-emerald-400 text-black font-semibold text-xs px-3 py-1.5 rounded-lg transition cursor-pointer">
-              + Upload .csv
+              + Upload Files
             </button>
             <button id="new-csv-btn" type="button"
               class="bg-elevated hover:bg-[#1c1c1c] text-neutral-200 text-xs px-3 py-1.5 rounded-lg border border-borderdark transition cursor-pointer">
@@ -300,14 +302,14 @@
           </div>
         </div>
 
-        <!-- Local CSV Drag & Drop Zone -->
+        <!-- Local File Drag & Drop Zone -->
         <div id="files-dropzone"
           class="border border-dashed border-borderdark hover:border-sky-500/60 bg-surface/70 rounded-xl px-4 py-3 text-center transition cursor-pointer">
           <p class="text-xs text-neutral-300">
-            Drop local <code class="text-sky-400">.csv</code> / <code class="text-sky-400">.tsv</code> files here or click to browse
+            Drop local data, spreadsheet, structured, or media files here or click to browse
           </p>
           <p class="text-[11px] text-neutral-500 mt-0.5">
-            Mounted directly in WebR so <code class="text-[#22c55e]">read.csv("filename.csv")</code> works immediately.
+            Supports <code class="text-sky-400">.csv</code>, <code class="text-sky-400">.xlsx</code>/<code class="text-sky-400">.xls</code>, <code class="text-sky-400">.json</code>, <code class="text-sky-400">.parquet</code>, <code class="text-sky-400">.rds</code>/<code class="text-sky-400">.RData</code>, images, audio, geo, SPSS/Stata/SAS, HDF5, NetCDF — mounted directly in WebR.
           </p>
         </div>
 
@@ -367,7 +369,7 @@
   <div id="drop-overlay" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm border-2 border-dashed border-[#22c55e] flex items-center justify-center pointer-events-none">
     <div class="bg-surface border border-borderdark rounded-2xl px-6 py-4 text-center shadow-2xl">
       <p class="text-sm font-semibold text-white">Drop local files to load</p>
-      <p class="text-xs text-neutral-400 mt-1"><code class="text-sky-400">.csv</code> / <code class="text-sky-400">.tsv</code> mount into WebR workspace &bull; <code class="text-[#22c55e]">.R</code> opens in editor</p>
+      <p class="text-xs text-neutral-400 mt-1">Data &amp; media files mount into WebR workspace &bull; <code class="text-[#22c55e]">.R</code> opens in editor</p>
     </div>
   </div>
 
@@ -472,6 +474,41 @@
 
       <div id="csv-modal-footer" class="px-4 py-2 bg-elevated border-t border-borderdark text-[11px] font-mono text-neutral-400 flex items-center justify-between shrink-0">
         <span id="csv-modal-footer-text"></span>
+        <span class="text-neutral-500">Esc to close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== FILE PREVIEW MODAL (Text / Image / Audio) ==================== -->
+  <div id="file-preview-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+    <div class="bg-surface border border-borderdark rounded-2xl max-w-4xl w-full max-h-[86vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-elevated border-b border-borderdark flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="preview-modal-badge" class="px-2 py-0.5 text-[10px] font-mono font-semibold rounded bg-sky-500/15 text-sky-400 border border-sky-500/30">FILE</span>
+          <h3 id="preview-modal-title" class="text-sm font-mono font-semibold text-white truncate">file</h3>
+          <span id="preview-modal-meta" class="text-[11px] font-mono text-neutral-400"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="preview-modal-load-btn" type="button"
+            class="px-2.5 py-1 rounded-md bg-[#22c55e] hover:bg-emerald-400 text-black font-semibold text-xs transition cursor-pointer">
+            Load in R
+          </button>
+          <button id="preview-modal-edit-btn" type="button"
+            class="px-2.5 py-1 rounded-md bg-surface hover:bg-[#1c1c1c] border border-borderdark text-xs text-neutral-200 transition cursor-pointer">
+            Edit Raw
+          </button>
+          <button id="preview-modal-download-btn" type="button"
+            class="px-2.5 py-1 rounded-md bg-surface hover:bg-[#1c1c1c] border border-borderdark text-xs text-neutral-200 transition cursor-pointer">
+            Download
+          </button>
+          <button id="close-preview-modal-btn" type="button" class="ml-1 px-2 py-1 text-neutral-400 hover:text-white cursor-pointer">&#10005;</button>
+        </div>
+      </div>
+
+      <div id="preview-modal-body" class="flex-1 overflow-auto bg-pureblack p-4 flex items-center justify-center min-h-[220px]"></div>
+
+      <div class="px-4 py-2 bg-elevated border-t border-borderdark text-[11px] font-mono text-neutral-400 flex items-center justify-between shrink-0">
+        <span id="preview-modal-footer-text">Preview loaded</span>
         <span class="text-neutral-500">Esc to close</span>
       </div>
     </div>

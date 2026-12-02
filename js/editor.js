@@ -1,13 +1,11 @@
 import { rHintProvider } from './autocomplete.js';
-import { isCsvFilename } from './csv-utils.js';
+import { isRFilename } from './csv-utils.js';
 
 const EDITOR_PLACEHOLDER = `# Write your R code here...
 # Ctrl+Enter: Run line/selection  |  Ctrl+Shift+Enter: Run all
 # Ctrl+Space: R IntelliSense      |  Alt+-: <-   |  Ctrl+Shift+M: |>`;
 
-const CSV_PLACEHOLDER = `col1,col2,col3
-1,alpha,10.5
-# Edits in .csv tabs auto-sync to WebR workspace for read.csv()`;
+const WORKSPACE_FILE_PLACEHOLDER = `Edits in workspace file tabs auto-sync to WebR (/home/web_user).`;
 
 const WRAP_PAIRS = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'" };
 
@@ -45,7 +43,7 @@ export class EditorManager {
   }
 
   isRTab(tab = this.getActiveTab()) {
-    return !isCsvFilename(tab?.name);
+    return isRFilename(tab?.name);
   }
 
   initCodeMirror() {
@@ -130,7 +128,7 @@ export class EditorManager {
       const tab = this.getActiveTab();
       if (!tab) return;
       tab.content = this.cm.getValue();
-      if (!this.suppressChange && isCsvFilename(tab.name)) {
+      if (!this.suppressChange && !this.isRTab(tab)) {
         this.onCsvContentChange?.(tab.name, tab.content);
       }
     });
@@ -165,9 +163,9 @@ export class EditorManager {
       }`;
 
       const dot = document.createElement('span');
-      const isCsv = isCsvFilename(tab.name);
+      const isR = isRFilename(tab.name);
       const dotColor = isActive
-        ? isCsv ? 'bg-sky-400' : 'bg-[#22c55e]'
+        ? isR ? 'bg-[#22c55e]' : 'bg-sky-400'
         : 'bg-neutral-600';
       dot.className = `w-1.5 h-1.5 rounded-full ${dotColor}`;
 
@@ -204,7 +202,7 @@ export class EditorManager {
     const isR = this.isRTab(tab);
     this.suppressChange = true;
     this.cm.setOption('mode', isR ? 'r' : null);
-    this.cm.setOption('placeholder', isR ? EDITOR_PLACEHOLDER : CSV_PLACEHOLDER);
+    this.cm.setOption('placeholder', isR ? EDITOR_PLACEHOLDER : WORKSPACE_FILE_PLACEHOLDER);
     this.cm.setValue(tab.content);
     this.suppressChange = false;
     this.cm.focus();
@@ -259,7 +257,7 @@ export class EditorManager {
 
   runAll() {
     if (!this.isRTab()) {
-      this.onToast?.('Switch to an .R tab to run code (CSV edits auto-sync to WebR)');
+      this.onToast?.('Switch to an .R tab to run code (workspace file edits auto-sync to WebR)');
       return;
     }
     const code = this.getCode().trim();
@@ -272,7 +270,7 @@ export class EditorManager {
 
   runSelectionOrLine() {
     if (!this.isRTab()) {
-      this.onToast?.('Switch to an .R tab to run code (CSV edits auto-sync to WebR)');
+      this.onToast?.('Switch to an .R tab to run code (workspace file edits auto-sync to WebR)');
       return;
     }
     let code = this.cm.getSelection().trim();

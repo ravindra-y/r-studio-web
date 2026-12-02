@@ -2,7 +2,9 @@ import { escapeHtml } from './autocomplete.js';
 import {
   escapeRString,
   formatBytes,
+  getFileFormat,
   isCsvFilename,
+  isRFilename,
   parseCsv,
   toSafeRVarName,
 } from './csv-utils.js';
@@ -58,6 +60,15 @@ const csvModalThead = $('csv-modal-thead');
 const csvModalTbody = $('csv-modal-tbody');
 const csvModalFooterText = $('csv-modal-footer-text');
 
+const filePreviewModal = $('file-preview-modal');
+const previewModalBadge = $('preview-modal-badge');
+const previewModalTitle = $('preview-modal-title');
+const previewModalMeta = $('preview-modal-meta');
+const previewModalBody = $('preview-modal-body');
+const previewModalFooterText = $('preview-modal-footer-text');
+const previewModalLoadBtn = $('preview-modal-load-btn');
+const previewModalEditBtn = $('preview-modal-edit-btn');
+
 const customPkgForm = $('custom-pkg-form');
 const customPkgInput = $('custom-pkg-input');
 const pkgStatusMsg = $('pkg-status-msg');
@@ -83,6 +94,7 @@ let workspaceFiles = [];
 let pendingCsvSync = null;
 let csvSyncTimer = null;
 let activeCsvViewerState = null;
+let activePreviewState = null;
 
 // =============================================================================
 // UI HELPERS (Status, Toasts, Output Tabs, Console, Plots, Env, Packages)
@@ -298,13 +310,37 @@ async function runRCodeWithCsvSync(code, fromRepl = false) {
   return runner.runCode(code, fromRepl);
 }
 
-async function loadCsvIntoR(filename) {
+async function loadFileIntoR(filename) {
   await flushCsvSync();
+  const fmt = getFileFormat(filename);
+  if (!fmt.load) return;
+
+  if (fmt.pkg) {
+    if (!runner.ready) {
+      showToast('WebR is still booting... wait a moment before loading this format', 'info');
+      return;
+    }
+    const installed = await runner.getInstalledPackages();
+    if (installed && !installed.includes(fmt.pkg)) {
+      appendConsole(`Installing "${fmt.pkg}" from WebR CRAN to read ${filename}...`, 'muted');
+      const ok = await runner.installPackage(fmt.pkg, updatePkgStatus);
+      if (!ok) {
+        switchOutputTab('packages');
+        return;
+      }
+      await refreshInstalledPackages();
+    }
+  }
+
   const varName = toSafeRVarName(filename);
   const safeFile = escapeRString(filename);
-  const readerFn = filename.toLowerCase().endsWith('.tsv') ? 'read.delim' : 'read.csv';
-  await runner.runCode(`${varName} <- ${readerFn}("${safeFile}")\nstr(${varName})`, true);
-  showToast(`Loaded ${filename} as ${varName}`, 'success');
+  const rCode = fmt.load(varName, safeFile);
+  await runner.runCode(rCode, true);
+  if (fmt.ext === 'rdata' || fmt.ext === 'rda') {
+    showToast(`Loaded ${filename} into .GlobalEnv`, 'success');
+  } else {
+    showToast(`Loaded ${filename} as ${varName}`, 'success');
+  }
 }
 
 async function exportObjectToCsv(objName) {
@@ -322,7 +358,7 @@ async function downloadWorkspaceFile(filename) {
     showToast(`Could not read ${filename}`, 'error');
     return;
   }
-  const mime = isCsvFilename(filename) ? 'text/csv;charset=utf-8' : 'application/octet-stream';
+  const { mime } = getFileFormat(filename);
   triggerDownload(filename, bytes, mime);
   showToast(`Downloaded ${filename}`, 'success');
 }
@@ -418,6 +454,86 @@ function closeCsvViewer() {
   activeCsvViewerState = null;
 }
 
+function closeFilePreview() {
+  if (activePreviewState?.objectUrl) {
+    URL.revokeObjectURL(activePreviewState.objectUrl);
+  }
+  previewModalBody.innerHTML = '';
+  filePreviewModal.classList.add('hidden');
+  activePreviewState = null;
+}
+
+async function openFilePreview(filename) {
+  await flushCsvSync();
+  const fmt = getFileFormat(filename);
+  if (fmt.preview === 'csv') {
+    await openCsvViewer(filename);
+    return;
+  }
+
+  const bytes = await runner.readFile(filename);
+  if (!bytes) {
+    showToast(`Could not read ${filename}`, 'error');
+    return;
+  }
+
+  closeFilePreview();
+  previewModalBadge.textContent = fmt.badge;
+  previewModalTitle.textContent = filename;
+  previewModalMeta.textContent = formatBytes(bytes.byteLength);
+  previewModalLoadBtn.classList.toggle('hidden', !fmt.load);
+  previewModalEditBtn.classList.toggle('hidden', !fmt.editable);
+
+  if (fmt.preview === 'image') {
+    const url = URL.createObjectURL(new Blob([bytes], { type: fmt.mime }));
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = filename;
+    img.className = 'max-w-full max-h-[65vh] rounded-lg border border-borderdark object-contain';
+    previewModalBody.className = 'flex-1 overflow-auto bg-pureblack p-4 flex items-center justify-center min-h-[220px]';
+    previewModalBody.appendChild(img);
+    previewModalFooterText.textContent = `${fmt.badge} image preview`;
+    activePreviewState = { filename, objectUrl: url };
+  } else if (fmt.preview === 'audio') {
+    const url = URL.createObjectURL(new Blob([bytes], { type: fmt.mime }));
+    const wrap = document.createElement('div');
+    wrap.className = 'w-full max-w-md bg-elevated border border-borderdark rounded-xl p-5 flex flex-col items-center gap-3';
+    const label = document.createElement('p');
+    label.className = 'text-xs font-mono text-neutral-300';
+    label.textContent = filename;
+    const audio = document.createElement('audio');
+    audio.src = url;
+    audio.controls = true;
+    audio.className = 'w-full';
+    wrap.appendChild(label);
+    wrap.appendChild(audio);
+    previewModalBody.className = 'flex-1 overflow-auto bg-pureblack p-4 flex items-center justify-center min-h-[220px]';
+    previewModalBody.appendChild(wrap);
+    previewModalFooterText.textContent = `${fmt.badge} audio player`;
+    activePreviewState = { filename, objectUrl: url };
+  } else {
+    let text = new TextDecoder('utf-8').decode(bytes);
+    if (fmt.ext === 'json' || fmt.ext === 'geojson') {
+      try {
+        text = JSON.stringify(JSON.parse(text), null, 2);
+      } catch (_) {}
+    }
+    const maxPreviewChars = 200000;
+    const truncated = text.length > maxPreviewChars;
+    const pre = document.createElement('pre');
+    pre.className = 'w-full text-xs font-mono text-neutral-200 whitespace-pre-wrap break-words leading-relaxed';
+    pre.textContent = truncated ? text.slice(0, maxPreviewChars) : text;
+    previewModalBody.className = 'flex-1 overflow-auto bg-pureblack p-4 min-h-[220px]';
+    previewModalBody.appendChild(pre);
+    previewModalFooterText.textContent = truncated
+      ? `Preview truncated to first ${maxPreviewChars.toLocaleString()} characters`
+      : `${text.split('\n').length} lines`;
+    activePreviewState = { filename, objectUrl: null };
+  }
+
+  filePreviewModal.classList.remove('hidden');
+}
+
 function createActionBtn(label, onClick, variant = 'default') {
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -433,6 +549,24 @@ function createActionBtn(label, onClick, variant = 'default') {
   return btn;
 }
 
+function getBadgeClasses(category) {
+  switch (category) {
+    case 'tabular':
+    case 'structured':
+      return 'bg-sky-500/15 text-sky-400 border-sky-500/30';
+    case 'rdata':
+      return 'bg-[#22c55e]/15 text-[#22c55e] border-[#22c55e]/30';
+    case 'media':
+      return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+    case 'geo':
+    case 'stats':
+    case 'scientific':
+      return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    default:
+      return 'bg-elevated text-neutral-400 border-borderdark';
+  }
+}
+
 function renderFiles({ cwd, files }) {
   workspaceFiles = files;
   if (cwd) filesCwdLabel.textContent = cwd;
@@ -441,14 +575,13 @@ function renderFiles({ cwd, files }) {
 
   if (files.length === 0) {
     filesTableBody.innerHTML =
-      '<tr><td colspan="3" class="py-8 text-center text-neutral-500 font-sans">No files in working directory. Upload a local .csv or run write.csv() in R.</td></tr>';
+      '<tr><td colspan="3" class="py-8 text-center text-neutral-500 font-sans">No files in working directory. Upload a local file or run write.csv() in R.</td></tr>';
     return;
   }
 
   filesTableBody.innerHTML = '';
   files.forEach((file) => {
-    const isCsv = isCsvFilename(file.name);
-    const isText = isCsv || /\.(r|txt|md|json|log)$/i.test(file.name);
+    const fmt = getFileFormat(file.name);
     const tr = document.createElement('tr');
     tr.className = 'hover:bg-elevated/60 transition';
 
@@ -456,19 +589,18 @@ function renderFiles({ cwd, files }) {
     nameTd.className = 'py-2 px-3';
     const nameBtn = document.createElement('button');
     nameBtn.type = 'button';
-    nameBtn.className = 'flex items-center gap-2 text-left hover:underline cursor-pointer max-w-[200px]';
+    nameBtn.className = 'flex items-center gap-2 text-left hover:underline cursor-pointer max-w-[210px]';
     const badge = document.createElement('span');
-    badge.className = isCsv
-      ? 'px-1.5 py-0.5 text-[10px] rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 shrink-0'
-      : 'px-1.5 py-0.5 text-[10px] rounded bg-elevated text-neutral-400 border border-borderdark shrink-0';
-    badge.textContent = isCsv ? (file.name.toLowerCase().endsWith('.tsv') ? 'TSV' : 'CSV') : 'FILE';
+    badge.className = `px-1.5 py-0.5 text-[10px] rounded border shrink-0 ${getBadgeClasses(fmt.category)}`;
+    badge.textContent = fmt.badge;
     const nameSpan = document.createElement('span');
-    nameSpan.className = isCsv ? 'text-sky-300 truncate' : 'text-neutral-200 truncate';
+    nameSpan.className = fmt.preview || fmt.load ? 'text-sky-300 truncate' : 'text-neutral-200 truncate';
     nameSpan.textContent = file.name;
     nameBtn.appendChild(badge);
     nameBtn.appendChild(nameSpan);
-    if (isCsv) nameBtn.addEventListener('click', () => openCsvViewer(file.name));
-    else if (isText) nameBtn.addEventListener('click', () => editWorkspaceFile(file.name));
+    if (fmt.preview) nameBtn.addEventListener('click', () => openFilePreview(file.name));
+    else if (fmt.editable) nameBtn.addEventListener('click', () => editWorkspaceFile(file.name));
+    else if (fmt.load) nameBtn.addEventListener('click', () => loadFileIntoR(file.name));
     nameTd.appendChild(nameBtn);
 
     const sizeTd = document.createElement('td');
@@ -480,11 +612,13 @@ function renderFiles({ cwd, files }) {
     const actionsWrap = document.createElement('div');
     actionsWrap.className = 'flex items-center justify-end gap-1 flex-wrap';
 
-    if (isCsv) {
-      actionsWrap.appendChild(createActionBtn('View', () => openCsvViewer(file.name)));
-      actionsWrap.appendChild(createActionBtn('Load', () => loadCsvIntoR(file.name), 'primary'));
+    if (fmt.preview) {
+      actionsWrap.appendChild(createActionBtn('View', () => openFilePreview(file.name)));
     }
-    if (isText) {
+    if (fmt.load) {
+      actionsWrap.appendChild(createActionBtn('Load', () => loadFileIntoR(file.name), 'primary'));
+    }
+    if (fmt.editable) {
       actionsWrap.appendChild(createActionBtn('Edit', () => editWorkspaceFile(file.name)));
     }
     actionsWrap.appendChild(createActionBtn('Download', () => downloadWorkspaceFile(file.name)));
@@ -511,46 +645,45 @@ async function handleLocalFiles(fileList) {
   const files = Array.from(fileList || []);
   if (files.length === 0) return;
 
-  let csvCount = 0;
+  let workspaceCount = 0;
   let rCount = 0;
 
   for (const file of files) {
-    const looksCsv =
-      isCsvFilename(file.name) ||
-      file.type === 'text/csv' ||
-      file.type === 'text/tab-separated-values';
+    if (isRFilename(file.name)) {
+      const text = await file.text();
+      editor.openOrUpdateTab(file.name, text);
+      rCount++;
+      continue;
+    }
 
-    if (looksCsv) {
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      const ok = await runner.writeFile(file.name, bytes);
-      if (ok) {
-        csvCount++;
-        const readerFn = file.name.toLowerCase().endsWith('.tsv') ? 'read.delim' : 'read.csv';
-        appendConsole(
-          `Mounted local file "${file.name}" (${formatBytes(file.size)}) -> ${readerFn}("${escapeRString(file.name)}")`,
-          'muted'
-        );
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const ok = await runner.writeFile(file.name, bytes);
+    if (ok) {
+      workspaceCount++;
+      const fmt = getFileFormat(file.name);
+      const hint = fmt.load ? ` -> ${fmt.load(toSafeRVarName(file.name), escapeRString(file.name)).split('\n')[0]}` : '';
+      appendConsole(
+        `Mounted local file "${file.name}" (${formatBytes(file.size)})${hint}`,
+        'muted'
+      );
+      if (fmt.editable) {
         const existingTab = editor.tabs.find((t) => t.name === file.name);
         if (existingTab) {
           editor.openOrUpdateTab(file.name, new TextDecoder('utf-8').decode(bytes));
         }
       }
-    } else {
-      const text = await file.text();
-      editor.openOrUpdateTab(file.name, text);
-      rCount++;
     }
   }
 
-  if (csvCount > 0) {
+  if (workspaceCount > 0) {
     switchOutputTab('files');
     showToast(
-      `Loaded ${csvCount} local CSV file${csvCount > 1 ? 's' : ''} into WebR`,
+      `Mounted ${workspaceCount} file${workspaceCount > 1 ? 's' : ''} into WebR workspace`,
       'success'
     );
   } else if (rCount > 0) {
-    showToast(`Opened ${rCount} file${rCount > 1 ? 's' : ''} in editor`, 'success');
+    showToast(`Opened ${rCount} R script${rCount > 1 ? 's' : ''} in editor`, 'success');
   }
 }
 
@@ -649,7 +782,8 @@ const editor = new EditorManager({
   },
   onOpenFind: openFindBar,
   onTabChange: (tab) => {
-    $('download-r-btn').textContent = isCsvFilename(tab?.name) ? 'Download .csv' : 'Download .R';
+    const name = tab?.name || 'script.R';
+    $('download-r-btn').textContent = isRFilename(name) ? 'Download .R' : `Download ${getFileFormat(name).badge}`;
   },
   onCsvContentChange: (name, content) => {
     scheduleCsvSync(name, content);
@@ -710,7 +844,7 @@ $('csv-modal-load-btn').addEventListener('click', async () => {
   if (!activeCsvViewerState) return;
   const fname = activeCsvViewerState.filename;
   closeCsvViewer();
-  await loadCsvIntoR(fname);
+  await loadFileIntoR(fname);
 });
 $('csv-modal-edit-btn').addEventListener('click', async () => {
   if (!activeCsvViewerState) return;
@@ -721,6 +855,28 @@ $('csv-modal-edit-btn').addEventListener('click', async () => {
 $('csv-modal-download-btn').addEventListener('click', async () => {
   if (!activeCsvViewerState) return;
   await downloadWorkspaceFile(activeCsvViewerState.filename);
+});
+
+// File Preview Modal (Text / Image / Audio)
+$('close-preview-modal-btn').addEventListener('click', closeFilePreview);
+filePreviewModal.addEventListener('click', (e) => {
+  if (e.target === filePreviewModal) closeFilePreview();
+});
+previewModalLoadBtn.addEventListener('click', async () => {
+  if (!activePreviewState) return;
+  const fname = activePreviewState.filename;
+  closeFilePreview();
+  await loadFileIntoR(fname);
+});
+previewModalEditBtn.addEventListener('click', async () => {
+  if (!activePreviewState) return;
+  const fname = activePreviewState.filename;
+  closeFilePreview();
+  await editWorkspaceFile(fname);
+});
+$('preview-modal-download-btn').addEventListener('click', async () => {
+  if (!activePreviewState) return;
+  await downloadWorkspaceFile(activePreviewState.filename);
 });
 
 // Global & Dropzone Drag-and-Drop for local .csv / .R files
@@ -756,7 +912,7 @@ window.addEventListener('drop', async (e) => {
 $('download-r-btn').addEventListener('click', () => {
   const tab = editor.getActiveTab();
   const filename = tab ? tab.name : 'script.R';
-  const mime = isCsvFilename(filename) ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
+  const { mime } = getFileFormat(filename);
   triggerDownload(filename, editor.getCode(), mime);
   showToast(`Downloaded ${filename}`, 'success');
 });
@@ -835,6 +991,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!csvViewerModal.classList.contains('hidden')) {
       closeCsvViewer();
+    } else if (!filePreviewModal.classList.contains('hidden')) {
+      closeFilePreview();
     } else if (!shortcutsModal.classList.contains('hidden')) {
       shortcutsModal.classList.add('hidden');
     }
