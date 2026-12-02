@@ -1,5 +1,15 @@
 const WEBR_CDN_URL = 'https://webr.r-wasm.org/latest/webr.mjs';
 
+/**
+ * Returns trimmed non-empty lines that are not standalone `#` comments.
+ */
+export function getExecutableLines(code) {
+  return String(code || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+}
+
 export class WebRRunner {
   constructor({
     onStatus,
@@ -234,6 +244,10 @@ export class WebRRunner {
   }
 
   async runCode(code, fromRepl = false) {
+    const execLines = fromRepl ? null : getExecutableLines(code);
+    if (!fromRepl && execLines.length === 0) {
+      return;
+    }
     if (!this.ready) {
       this.pendingCode = code;
       this.onOutput('WebR is still booting... Queued your execution and will run automatically once Ready.', 'muted');
@@ -253,8 +267,9 @@ export class WebRRunner {
     if (fromRepl) {
       this.onOutput(`> ${code}`, 'prompt');
     } else {
-      const preview = code.split('\n')[0].slice(0, 60);
-      this.onOutput(`> ${preview}${code.includes('\n') ? ' ...' : ''}`, 'muted');
+      const preview = execLines[0].slice(0, 60);
+      const hasMore = execLines[0].length > 60 || execLines.length > 1;
+      this.onOutput(`> ${preview}${hasMore ? ' ...' : ''}`, 'muted');
     }
 
     let shelter = null;

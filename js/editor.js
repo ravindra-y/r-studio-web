@@ -1,5 +1,6 @@
 import { rHintProvider } from './autocomplete.js';
 import { isRFilename } from './csv-utils.js';
+import { getExecutableLines } from './webr-runner.js';
 
 const EDITOR_PLACEHOLDER = `# Write your R code here...
 # Ctrl+Enter: Run line/selection  |  Ctrl+Shift+Enter: Run all
@@ -399,6 +400,10 @@ export class EditorManager {
       this.onToast?.('Editor is empty');
       return;
     }
+    if (getExecutableLines(code).length === 0) {
+      this.onToast?.('No executable R code to run');
+      return;
+    }
     this.onRunCode?.(code);
   }
 
@@ -407,15 +412,24 @@ export class EditorManager {
       this.onToast?.('Switch to an .R tab to run code (workspace file edits auto-sync to WebR)');
       return;
     }
-    let code = this.cm.getSelection().trim();
-    if (!code) {
-      const cur = this.cm.getCursor();
-      code = this.cm.getLine(cur.line).trim();
-      if (cur.line + 1 < this.cm.lineCount()) {
-        this.cm.setCursor({ line: cur.line + 1, ch: 0 });
+    const selection = this.cm.getSelection().trim();
+    if (selection) {
+      if (getExecutableLines(selection).length === 0) {
+        this.onToast?.('Selection contains only comments');
+        return;
       }
+      this.onRunCode?.(selection);
+      return;
     }
-    if (code) this.onRunCode?.(code);
+
+    const cur = this.cm.getCursor();
+    const lineCode = this.cm.getLine(cur.line).trim();
+    if (cur.line + 1 < this.cm.lineCount()) {
+      this.cm.setCursor({ line: cur.line + 1, ch: 0 });
+    }
+    if (getExecutableLines(lineCode).length > 0) {
+      this.onRunCode?.(lineCode);
+    }
   }
 
   clear() {
