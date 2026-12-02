@@ -36,6 +36,7 @@ const $ = (id) => document.getElementById(id);
 
 const consoleOutput = $('console-output');
 const consoleScroll = $('console-scroll');
+const clearConsoleBtn = $('clear-console-btn');
 const replForm = $('repl-form');
 const replInput = $('repl-input');
 
@@ -152,6 +153,7 @@ function switchOutputTab(tabName) {
   document.querySelectorAll('.out-panel').forEach((panel) => {
     panel.classList.toggle('hidden', panel.id !== `panel-${tabName}`);
   });
+  clearConsoleBtn.classList.toggle('hidden', tabName !== 'console');
 }
 
 function appendConsole(text, type = 'stdout', { isClearedPlaceholder = false } = {}) {
@@ -1198,7 +1200,7 @@ document.querySelectorAll('.out-tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchOutputTab(btn.dataset.tab));
 });
 
-$('clear-console-btn').addEventListener('click', () => {
+clearConsoleBtn.addEventListener('click', () => {
   consoleOutput.innerHTML = '';
   appendConsole('Console cleared.', 'muted', { isClearedPlaceholder: true });
 });
