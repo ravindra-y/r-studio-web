@@ -11,6 +11,25 @@ import { WebRRunner } from './webr-runner.js';
 
 const POPULAR_PACKAGES = ['ggplot2', 'dplyr', 'tidyr', 'jsonlite', 'stringr', 'MASS', 'lattice'];
 
+const DEFAULT_ANIME_CSV = [
+  'id,title,genre,studio,year,episodes,score,status',
+  '1,Fullmetal Alchemist: Brotherhood,Adventure,Bones,2009,64,9.10,Completed',
+  '2,Steins;Gate,Sci-Fi,White Fox,2011,24,9.07,Completed',
+  '3,Attack on Titan,Action,Wit Studio,2013,89,8.55,Completed',
+  '4,Death Note,Thriller,Madhouse,2006,37,8.62,Completed',
+  "5,Frieren: Beyond Journey's End,Fantasy,Madhouse,2023,28,9.32,Completed",
+  '6,Hunter x Hunter,Adventure,Madhouse,2011,148,9.03,Completed',
+  '7,Cowboy Bebop,Sci-Fi,Sunrise,1998,26,8.75,Completed',
+  '8,Spirited Away,Fantasy,Studio Ghibli,2001,1,8.77,Movie',
+  '9,Your Name,Romance,CoMix Wave Films,2016,1,8.83,Movie',
+  '10,Demon Slayer,Action,ufotable,2019,55,8.45,Ongoing',
+  '11,Jujutsu Kaisen,Action,MAPPA,2020,47,8.60,Ongoing',
+  '12,Mob Psycho 100,Comedy,Bones,2016,37,8.49,Completed',
+  '13,Vinland Saga,Drama,Wit Studio,2019,48,8.76,Completed',
+  '14,Haikyu!!,Sports,Production I.G,2014,85,8.44,Completed',
+  '15,Solo Leveling,Action,A-1 Pictures,2024,25,8.27,Ongoing',
+].join('\n') + '\n';
+
 const $ = (id) => document.getElementById(id);
 
 const consoleOutput = $('console-output');
@@ -911,5 +930,6 @@ window.addEventListener('mouseup', () => {
   document.body.style.userSelect = '';
 });
 
-// Boot WebR in background without blocking the editor
+// Seed default example anime CSV and boot WebR in background without blocking the editor
+runner.writeFile('default.csv', DEFAULT_ANIME_CSV);
 runner.init();

@@ -315,7 +315,7 @@ export class WebRRunner {
           size: Number(sizes[idx] || 0),
           isDir: Boolean(isDir[idx]),
         }))
-        .filter((f) => !f.isDir);
+        .filter((f) => !f.isDir && !/\.profraw$/i.test(f.name));
 
       this.onFilesUpdate?.({ cwd, files });
     } catch (_) {
