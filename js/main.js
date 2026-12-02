@@ -72,6 +72,10 @@ const previewModalEditBtn = $('preview-modal-edit-btn');
 const customPkgForm = $('custom-pkg-form');
 const customPkgInput = $('custom-pkg-input');
 const pkgStatusMsg = $('pkg-status-msg');
+const pkgProgressWrap = $('pkg-progress-wrap');
+const pkgProgressBar = $('pkg-progress-bar');
+const pkgProgressDetail = $('pkg-progress-detail');
+const pkgProgressPct = $('pkg-progress-pct');
 const quickPkgGrid = $('quick-pkg-grid');
 const installedPkgsList = $('installed-pkgs-list');
 
@@ -95,6 +99,7 @@ let pendingCsvSync = null;
 let csvSyncTimer = null;
 let activeCsvViewerState = null;
 let activePreviewState = null;
+let activePkgCard = null;
 
 // =============================================================================
 // UI HELPERS (Status, Toasts, Output Tabs, Console, Plots, Env, Packages)
@@ -158,6 +163,9 @@ function appendConsole(text, type = 'stdout', { isClearedPlaceholder = false } =
     pre.dataset.consoleCleared = 'true';
   }
   if (type === 'error' || type === 'stderr') {
+    if (type === 'stderr' && /^Downloading webR package:/i.test(String(text || '').trim())) {
+      return;
+    }
     if (/warning/i.test(text) && type === 'stderr') {
       pre.classList.add('text-amber-400');
     } else {
@@ -689,10 +697,185 @@ async function handleLocalFiles(fileList) {
 
 function updatePkgStatus(state, text) {
   pkgStatusMsg.classList.remove('hidden');
+  if (state === 'loading') pkgProgressWrap.classList.add('hidden');
   const color =
     state === 'success' ? 'text-[#22c55e]' : state === 'error' ? 'text-red-400' : 'text-amber-400';
   pkgStatusMsg.className = `mt-2.5 text-xs font-mono ${color}`;
   pkgStatusMsg.textContent = text;
+}
+
+function createConsolePkgCard(titleText) {
+  consoleOutput.querySelectorAll('[data-console-cleared]').forEach((el) => el.remove());
+
+  const row = document.createElement('div');
+  row.className = 'flex flex-wrap items-center gap-2.5 py-0.5 font-mono text-xs sm:text-[13px]';
+
+  const title = document.createElement('span');
+  title.className = 'text-red-500 truncate';
+  title.textContent = titleText;
+
+  const sep = document.createElement('span');
+  sep.className = 'text-neutral-600 select-none';
+  sep.textContent = '|';
+
+  const counter = document.createElement('span');
+  counter.className = 'text-[#22c55e] tabular-nums shrink-0';
+  counter.textContent = '0%';
+
+  const track = document.createElement('div');
+  track.className = 'w-32 sm:w-40 h-2 bg-[#141414] rounded-full overflow-hidden shrink-0';
+
+  const bar = document.createElement('div');
+  bar.className = 'h-full bg-[#22c55e] rounded-full transition-all duration-200';
+  bar.style.width = '5%';
+  track.appendChild(bar);
+
+  row.appendChild(title);
+  row.appendChild(sep);
+  row.appendChild(counter);
+  row.appendChild(track);
+  consoleOutput.appendChild(row);
+  consoleScroll.scrollTop = consoleScroll.scrollHeight;
+
+  return {
+    el: row,
+    title,
+    counter,
+    bar,
+    startTime: performance.now(),
+    total: 1,
+    index: 0,
+    totalBytes: 0,
+    packages: [],
+    finished: false,
+  };
+}
+
+function setPkgProgressVisual(pct, titleText, state = 'loading') {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const barColor = state === 'error' ? 'bg-red-600' : 'bg-[#22c55e]';
+
+  pkgProgressWrap.classList.remove('hidden');
+  pkgProgressBar.style.width = `${clamped}%`;
+  pkgProgressBar.className = `h-full ${barColor} rounded-full transition-all duration-200`;
+  if (titleText) pkgProgressDetail.textContent = titleText;
+  pkgProgressPct.textContent = `${clamped}%`;
+
+  if (!activePkgCard) return;
+  if (titleText) activePkgCard.title.textContent = titleText;
+  activePkgCard.bar.style.width = `${clamped}%`;
+  activePkgCard.bar.className = `h-full ${barColor} rounded-full transition-all duration-200`;
+  activePkgCard.counter.textContent = `${clamped}%`;
+  consoleScroll.scrollTop = consoleScroll.scrollHeight;
+}
+
+function handlePkgProgress(data = {}) {
+  const evt = data.event;
+  if (!evt) return;
+
+  if (evt === 'fetching-index') {
+    setStatus('running', 'Fetching package index...');
+    if (activePkgCard) {
+      setPkgProgressVisual(5, 'Fetching webR package index', 'loading');
+    }
+    return;
+  }
+
+  if (evt === 'start') {
+    const pkgs = Array.isArray(data.packages) ? data.packages : [];
+    const total = Number(data.total) || pkgs.length || 1;
+    const target = pkgs[0] || pkgs[pkgs.length - 1] || '';
+    const label = target ? `Downloading webR package: ${target}` : 'Downloading webR packages...';
+    if (!activePkgCard) {
+      activePkgCard = createConsolePkgCard(label);
+    }
+    activePkgCard.total = total;
+    activePkgCard.packages = pkgs;
+    activePkgCard.index = 0;
+    setPkgProgressVisual(5, label, 'loading');
+    return;
+  }
+
+  if (evt === 'step') {
+    const total = Number(data.total) || activePkgCard?.total || 1;
+    const index = Number(data.index) || 1;
+    const suffix = total > 1 ? ` (${index}/${total})` : '';
+    const label = `Downloading webR package: ${data.pkg || 'package'}${suffix}`;
+    if (!activePkgCard) {
+      activePkgCard = createConsolePkgCard(label);
+    }
+    activePkgCard.total = total;
+    activePkgCard.index = index;
+    const pct = Math.max(5, Math.round(((index - 1) / total) * 100));
+    setStatus('running', `Downloading ${data.pkg} (${index}/${total})...`);
+    setPkgProgressVisual(pct, label, 'loading');
+    return;
+  }
+
+  if (evt === 'downloading-tgz') {
+    if (!activePkgCard) {
+      const label = `Downloading webR package: ${data.pkg || ''}`;
+      activePkgCard = createConsolePkgCard(label);
+      activePkgCard.total = 1;
+      activePkgCard.index = 1;
+      activePkgCard.packages = data.pkg ? [data.pkg] : [];
+      setPkgProgressVisual(20, label, 'loading');
+    } else {
+      const idx = Math.max(1, activePkgCard.index);
+      const suffix = activePkgCard.total > 1 ? ` (${idx}/${activePkgCard.total})` : '';
+      const pct = Math.max(10, Math.round(((idx - 0.7) / activePkgCard.total) * 100));
+      setPkgProgressVisual(pct, `Downloading webR package: ${data.pkg || ''}${suffix}`, 'loading');
+    }
+    setStatus('running', `Downloading ${data.pkg}...`);
+    return;
+  }
+
+  if (evt === 'downloaded-tgz') {
+    if (!activePkgCard) return;
+    const bytes = Number(data.bytes) || 0;
+    activePkgCard.totalBytes += bytes;
+    const idx = Math.max(1, activePkgCard.index);
+    const suffix = activePkgCard.total > 1 ? ` (${idx}/${activePkgCard.total})` : '';
+    const pct = Math.min(95, Math.max(25, Math.round(((idx - 0.25) / activePkgCard.total) * 100)));
+    setPkgProgressVisual(pct, `Downloading webR package: ${data.pkg || ''}${suffix}`, 'loading');
+    return;
+  }
+
+  if (evt === 'installed') {
+    if (!activePkgCard) return;
+    const total = Number(data.total) || activePkgCard.total || 1;
+    const index = Number(data.index) || activePkgCard.index || 1;
+    activePkgCard.total = total;
+    activePkgCard.index = index;
+    const suffix = total > 1 ? ` (${index}/${total})` : '';
+    const pct = Math.round((index / total) * 100);
+    setPkgProgressVisual(pct, `Downloading webR package: ${data.pkg || ''}${suffix}`, 'loading');
+    return;
+  }
+
+  if (evt === 'done' || evt === 'run-end') {
+    if (!activePkgCard || activePkgCard.finished) return;
+    activePkgCard.finished = true;
+    const failed = evt === 'run-end' && Boolean(data.error);
+    const total = Number(data.total) || activePkgCard.total || 1;
+    const pkgs = activePkgCard.packages.length ? activePkgCard.packages : (data.packages || []);
+    const targetPkg = pkgs[pkgs.length - 1] || '';
+
+    if (failed) {
+      activePkgCard.title.className = 'text-red-400 truncate';
+      activePkgCard.counter.className = 'text-red-400 tabular-nums shrink-0';
+      setPkgProgressVisual(
+        Math.round((activePkgCard.index / total) * 100),
+        `Failed webR package: ${targetPkg || 'install'}`,
+        'error'
+      );
+    } else {
+      const summary = total > 1 ? `${targetPkg || 'packages'} (${total})` : (targetPkg || 'complete');
+      setPkgProgressVisual(100, `Installed webR package: ${summary}`, 'success');
+      showToast(`Installed ${targetPkg || 'packages'}`, 'success');
+    }
+    activePkgCard = null;
+  }
 }
 
 async function refreshInstalledPackages() {
@@ -756,6 +939,8 @@ const runner = new WebRRunner({
   onExecTime: (label) => {
     execTimeLabel.textContent = label;
   },
+  onPkgProgress: handlePkgProgress,
+  onPackagesChanged: refreshInstalledPackages,
   onToast: showToast,
 });
 

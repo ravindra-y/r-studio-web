@@ -1,7 +1,18 @@
 const WEBR_CDN_URL = 'https://webr.r-wasm.org/latest/webr.mjs';
 
 export class WebRRunner {
-  constructor({ onStatus, onReady, onOutput, onPlot, onEnvUpdate, onFilesUpdate, onExecTime, onToast }) {
+  constructor({
+    onStatus,
+    onReady,
+    onOutput,
+    onPlot,
+    onEnvUpdate,
+    onFilesUpdate,
+    onExecTime,
+    onPkgProgress,
+    onPackagesChanged,
+    onToast,
+  }) {
     this.onStatus = onStatus;
     this.onReady = onReady;
     this.onOutput = onOutput;
@@ -9,6 +20,8 @@ export class WebRRunner {
     this.onEnvUpdate = onEnvUpdate;
     this.onFilesUpdate = onFilesUpdate;
     this.onExecTime = onExecTime;
+    this.onPkgProgress = onPkgProgress;
+    this.onPackagesChanged = onPackagesChanged;
     this.onToast = onToast;
 
     this.webR = null;
@@ -17,6 +30,165 @@ export class WebRRunner {
     this.pendingCode = null;
     this.pendingFiles = [];
     this.cwd = '/home/web_user';
+    this.pkgInstalledDuringRun = false;
+  }
+
+  async listenChannelEvents() {
+    if (!this.webR) return;
+    try {
+      for await (const msg of this.webR.stream()) {
+        if (msg?.type === 'pkg-progress') {
+          const data = msg.data || {};
+          if (data.event === 'installed' || data.event === 'downloaded-tgz' || data.event === 'done') {
+            this.pkgInstalledDuringRun = true;
+          }
+          this.onPkgProgress?.(data);
+        }
+      }
+    } catch (_) {
+      // ignore stream close on teardown
+    }
+  }
+
+  async installPackageProgressHooks() {
+    const workerJs = String.raw`
+      if (!globalThis.__ideDownloadHooked && typeof Module !== 'undefined' && typeof Module.downloadFileContent === 'function') {
+        globalThis.__ideDownloadHooked = true;
+        const emit = (data) => {
+          try { Module.webr?.channel?.write({ type: 'pkg-progress', data }); } catch (_) {}
+        };
+        globalThis.__ideEmitPkgProgress = emit;
+        const origDownload = Module.downloadFileContent;
+        Module.downloadFileContent = function(url, headers, maxRedirects) {
+          const u = String(url || '');
+          const tgzMatch = u.match(/\/([^/]+?)_[^/]+\.tgz(?:$|\?)/);
+          const isIndex = /\/PACKAGES(?:\.rds|\.gz)?(?:$|\?)/.test(u);
+          if (isIndex) emit({ event: 'fetching-index' });
+          else if (tgzMatch) emit({ event: 'downloading-tgz', pkg: tgzMatch[1] });
+          const res = origDownload.call(this, url, headers, maxRedirects);
+          if (tgzMatch) {
+            const bytes = res && res.response && res.response.byteLength ? res.response.byteLength : 0;
+            emit({
+              event: 'downloaded-tgz',
+              pkg: tgzMatch[1],
+              bytes,
+              ok: Boolean(res && res.status >= 200 && res.status < 300),
+            });
+          }
+          return res;
+        };
+      }
+    `;
+
+    await this.webR.evalRVoid(`webr::eval_js(r"-(${workerJs})-")`);
+
+    const rHooks = String.raw`
+      local({
+        shims <- as.environment("webr_shims")
+        clean_str <- function(x) gsub("[^a-zA-Z0-9._-]", "", as.character(x))
+
+        emit <- function(event, pkg = "", index = 0L, total = 0L, packages = character(0)) {
+          pkgs_js <- if (length(packages) > 0L) {
+            paste0('["', paste(vapply(packages, clean_str, character(1L)), collapse = '","'), '"]')
+          } else {
+            "[]"
+          }
+          js <- sprintf(
+            'if (globalThis.__ideEmitPkgProgress) globalThis.__ideEmitPkgProgress({ event: "%s", pkg: "%s", index: %d, total: %d, packages: %s });',
+            clean_str(event), clean_str(pkg), as.integer(index), as.integer(total), pkgs_js
+          )
+          try(webr::eval_js(js), silent = TRUE)
+        }
+
+        ide_install <- function(packages, repos = NULL, info = NULL, lib = NULL, quiet = FALSE, mount = TRUE) {
+          if (is.null(lib)) lib <- .libPaths()[[1]]
+          if (is.null(repos)) repos <- getOption("webr_pkg_repos")
+          ver <- gsub("\\.[^.]+$", "", as.character(getRversion()))
+          repos <- gsub("/$", "", repos)
+          contrib <- sprintf("%s/bin/emscripten/contrib/%s", repos, ver)
+
+          if (is.null(info)) {
+            emit("fetching-index")
+            info <- utils::available.packages(contriburl = contrib)
+          }
+
+          lib_loc <- c(lib, .libPaths())
+          missing_order <- character(0)
+          visited <- character(0)
+
+          collect_deps <- function(pkgs) {
+            for (p in pkgs) {
+              if (!nzchar(p) || p %in% visited) next
+              visited <<- c(visited, p)
+              if (length(find.package(p, lib.loc = lib_loc, quiet = TRUE)) > 0L) next
+              if (!p %in% rownames(info)) next
+              pdeps <- unlist(tools::package_dependencies(p, info, c("Depends", "Imports")), use.names = FALSE)
+              if (length(pdeps) > 0L) collect_deps(pdeps)
+              missing_order <<- c(missing_order, p)
+            }
+          }
+
+          collect_deps(as.character(packages))
+          for (p in as.character(packages)) {
+            if (nzchar(p) && length(find.package(p, lib.loc = lib_loc, quiet = TRUE)) == 0L && !p %in% rownames(info)) {
+              warning(paste("Requested package", p, "not found in webR binary repo."))
+            }
+          }
+
+          total <- length(missing_order)
+          if (total == 0L) return(invisible(NULL))
+
+          emit("start", packages = missing_order, total = total)
+          for (i in seq_len(total)) {
+            p <- missing_order[[i]]
+            emit("step", pkg = p, index = i, total = total)
+            webr::install(p, repos = repos, info = info, lib = lib, quiet = TRUE, mount = mount)
+            emit("installed", pkg = p, index = i, total = total)
+          }
+          emit("done", packages = missing_order, total = total)
+          invisible(NULL)
+        }
+
+        assign(".webr_ide_install", ide_install, envir = shims)
+
+        assign("install.packages", function(pkgs, repos = NULL, ...) {
+          ide_install(pkgs, repos = repos)
+        }, envir = shims)
+
+        assign("library", function(package, ..., character.only = FALSE) {
+          if (missing(package)) {
+            return(base::library(...))
+          }
+          pkg_name <- if (isTRUE(character.only)) as.character(package) else as.character(substitute(package))
+          if (length(pkg_name) == 1L && nzchar(pkg_name) && length(find.package(pkg_name, quiet = TRUE)) == 0L) {
+            ide_install(pkg_name)
+          }
+          args <- list(pkg_name, character.only = TRUE, ...)
+          args <- args[!duplicated(names(args))]
+          do.call(base::library, args)
+        }, envir = shims)
+
+        assign("require", function(package, ..., quietly = FALSE, character.only = FALSE) {
+          pkg_name <- if (isTRUE(character.only)) as.character(package) else as.character(substitute(package))
+          if (length(pkg_name) == 1L && nzchar(pkg_name) && length(find.package(pkg_name, quiet = TRUE)) == 0L) {
+            try(ide_install(pkg_name), silent = isTRUE(quietly))
+          }
+          args <- list(pkg_name, quietly = quietly, character.only = TRUE, ...)
+          args <- args[!duplicated(names(args))]
+          do.call(base::require, args)
+        }, envir = shims)
+
+        assign("requireNamespace", function(package, ..., quietly = FALSE) {
+          pkg_name <- as.character(package)
+          if (length(pkg_name) == 1L && nzchar(pkg_name) && length(find.package(pkg_name, quiet = TRUE)) == 0L) {
+            try(ide_install(pkg_name), silent = TRUE)
+          }
+          base::requireNamespace(pkg_name, ..., quietly = quietly)
+        }, envir = shims)
+      })
+    `;
+
+    await this.webR.evalRVoid(rHooks);
   }
 
   async init() {
@@ -26,7 +198,11 @@ export class WebRRunner {
 
       this.webR = new WebR({ channelType: ChannelType.PostMessage });
       await this.webR.init();
+      void this.listenChannelEvents();
       await this.webR.evalRVoid('webr::shim_install(); webr::canvas_install()');
+      try {
+        await this.installPackageProgressHooks();
+      } catch (_) {}
 
       try {
         const cwdObj = await this.webR.evalRString('getwd()');
@@ -70,6 +246,7 @@ export class WebRRunner {
     }
 
     this.running = true;
+    this.pkgInstalledDuringRun = false;
     this.onStatus('running', 'Running...');
     const startTime = performance.now();
 
@@ -81,6 +258,7 @@ export class WebRRunner {
     }
 
     let shelter = null;
+    let hadError = false;
     try {
       shelter = await new this.webR.Shelter();
       const result = await shelter.captureR(code, {
@@ -96,7 +274,10 @@ export class WebRRunner {
       if (result.output && result.output.length > 0) {
         for (const out of result.output) {
           if (out.type === 'stdout') this.onOutput(out.data, 'stdout');
-          else if (out.type === 'stderr') this.onOutput(out.data, 'stderr');
+          else if (out.type === 'stderr') {
+            if (/^Downloading webR package:/i.test(String(out.data || '').trim())) continue;
+            this.onOutput(out.data, 'stderr');
+          }
         }
       }
 
@@ -104,6 +285,7 @@ export class WebRRunner {
         this.onPlot?.(result.images);
       }
     } catch (err) {
+      hadError = true;
       const elapsed = Math.round(performance.now() - startTime);
       this.onExecTime?.(`Last run: ${elapsed} ms (error)`);
       this.onOutput('Error: ' + (err?.message || String(err)), 'error');
@@ -111,10 +293,15 @@ export class WebRRunner {
       if (shelter) {
         try { await shelter.purge(); } catch (_) {}
       }
+      this.onPkgProgress?.({ event: 'run-end', error: hadError });
       this.running = false;
       this.onStatus('ready', 'Ready');
       await this.refreshEnvironment();
       await this.refreshFiles();
+      if (this.pkgInstalledDuringRun) {
+        this.pkgInstalledDuringRun = false;
+        await this.onPackagesChanged?.();
+      }
     }
   }
 
@@ -127,19 +314,30 @@ export class WebRRunner {
     if (!clean) return false;
 
     this.running = true;
+    this.pkgInstalledDuringRun = false;
     this.onStatus('running', `Installing ${clean}...`);
     onPkgStatus?.('loading', `Installing "${clean}" from WebR CRAN...`);
 
+    let hadError = false;
     try {
-      await this.webR.installPackages([clean]);
+      const escaped = clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      await this.webR.evalRVoid(
+        `if (exists(".webr_ide_install", envir = as.environment("webr_shims"), inherits = FALSE)) {
+          get(".webr_ide_install", envir = as.environment("webr_shims"))("${escaped}")
+        } else {
+          webr::install("${escaped}")
+        }`
+      );
       onPkgStatus?.('success', `Successfully installed "${clean}".`);
       this.onToast?.(`Installed ${clean}`, 'success');
       return true;
     } catch (err) {
+      hadError = true;
       onPkgStatus?.('error', `Failed to install "${clean}": ${err?.message || err}`);
       this.onToast?.(`Failed to install ${clean}`, 'error');
       return false;
     } finally {
+      this.onPkgProgress?.({ event: 'run-end', error: hadError });
       this.running = false;
       this.onStatus('ready', 'Ready');
     }
