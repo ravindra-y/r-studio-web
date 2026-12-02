@@ -970,6 +970,15 @@ const editor = new EditorManager({
     const name = tab?.name || 'script.R';
     $('download-r-btn').textContent = isRFilename(name) ? 'Download .R' : `Download ${getFileFormat(name).badge}`;
   },
+  onTabRename: async (oldName, newName, tab) => {
+    if (isRFilename(oldName) && isRFilename(newName)) return;
+    await flushCsvSync();
+    if (workspaceFiles.some((f) => f.name === oldName)) {
+      await runner.writeFile(newName, tab.content, { refresh: false });
+      await runner.deleteFile(oldName);
+      await runner.refreshFiles();
+    }
+  },
   onCsvContentChange: (name, content) => {
     scheduleCsvSync(name, content);
   },

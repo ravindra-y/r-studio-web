@@ -18,6 +18,7 @@ export class EditorManager {
     onCursorChange,
     onOpenFind,
     onTabChange,
+    onTabRename,
     onCsvContentChange,
     onToast,
   }) {
@@ -28,17 +29,23 @@ export class EditorManager {
     this.onCursorChange = onCursorChange;
     this.onOpenFind = onOpenFind;
     this.onTabChange = onTabChange;
+    this.onTabRename = onTabRename;
     this.onCsvContentChange = onCsvContentChange;
     this.onToast = onToast;
 
     this.tabs = [{ id: 'tab-1', name: 'script.R', content: '' }];
     this.activeTabId = 'tab-1';
+    this.renamingTabId = null;
     this.tabCounter = 1;
     this.fontSize = 14;
     this.lineWrapping = false;
     this.suppressChange = false;
 
     this.initCodeMirror();
+    this.tabsContainer.addEventListener('dblclick', (e) => {
+      const tabEl = e.target.closest('[data-tab-id]');
+      if (tabEl) this.startRenameTab(tabEl.dataset.tabId);
+    });
     this.renderTabs();
   }
 
@@ -79,6 +86,8 @@ export class EditorManager {
         'Cmd-Shift-M': (editor) => editor.replaceSelection(' |> '),
         'Alt-Up': (editor) => this.moveLine(editor, -1),
         'Alt-Down': (editor) => this.moveLine(editor, 1),
+        'Shift-Alt-Up': (editor) => this.duplicateLine(editor, -1),
+        'Shift-Alt-Down': (editor) => this.duplicateLine(editor, 1),
         'Ctrl-F': () => this.onOpenFind?.(),
         'Cmd-F': () => this.onOpenFind?.(),
         'Tab': (editor) => {
@@ -147,6 +156,38 @@ export class EditorManager {
     });
   }
 
+  duplicateLine(editor, dir) {
+    const hasSel = editor.somethingSelected();
+    const from = editor.getCursor('from');
+    const to = editor.getCursor('to');
+    const endLine = hasSel && to.ch === 0 && to.line > from.line ? to.line - 1 : to.line;
+    const lines = [];
+    for (let i = from.line; i <= endLine; i++) {
+      lines.push(editor.getLine(i));
+    }
+    const block = lines.join('\n');
+    const span = endLine - from.line + 1;
+
+    editor.operation(() => {
+      if (dir === 1) {
+        const lastLen = editor.getLine(endLine).length;
+        editor.replaceRange(`\n${block}`, { line: endLine, ch: lastLen });
+        if (hasSel) {
+          editor.setSelection({ line: from.line + span, ch: from.ch }, { line: to.line + span, ch: to.ch });
+        } else {
+          editor.setCursor({ line: from.line + span, ch: from.ch });
+        }
+      } else {
+        editor.replaceRange(`${block}\n`, { line: from.line, ch: 0 });
+        if (hasSel) {
+          editor.setSelection({ line: from.line, ch: from.ch }, { line: to.line, ch: to.ch });
+        } else {
+          editor.setCursor({ line: from.line, ch: from.ch });
+        }
+      }
+    });
+  }
+
   getActiveTab() {
     return this.tabs.find((t) => t.id === this.activeTabId);
   }
@@ -155,7 +196,10 @@ export class EditorManager {
     this.tabsContainer.innerHTML = '';
     this.tabs.forEach((tab) => {
       const isActive = tab.id === this.activeTabId;
+      const isRenaming = tab.id === this.renamingTabId;
       const btn = document.createElement('div');
+      btn.dataset.tabId = tab.id;
+      btn.title = 'Double-click to rename';
       btn.className = `flex items-center gap-2 px-3 py-1.5 rounded-t-lg text-xs font-mono cursor-pointer border-t border-x transition select-none shrink-0 ${
         isActive
           ? 'bg-pureblack text-white border-borderdark'
@@ -168,19 +212,68 @@ export class EditorManager {
         ? isR ? 'bg-[#22c55e]' : 'bg-sky-400'
         : 'bg-neutral-600';
       dot.className = `w-1.5 h-1.5 rounded-full ${dotColor}`;
+      btn.appendChild(dot);
+
+      if (isRenaming) {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = tab.name;
+        input.className =
+          'bg-elevated text-white text-xs font-mono px-1.5 py-0.5 rounded border border-[#22c55e] focus:outline-none w-32';
+        let settled = false;
+        const finish = (commit) => {
+          if (settled) return;
+          settled = true;
+          if (commit) this.renameTab(tab.id, input.value);
+          this.renamingTabId = null;
+          this.renderTabs();
+          this.cm.focus();
+        };
+        input.addEventListener('click', (e) => e.stopPropagation());
+        input.addEventListener('dblclick', (e) => e.stopPropagation());
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            finish(true);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            finish(false);
+          }
+        });
+        input.addEventListener('blur', () => finish(true));
+        btn.appendChild(input);
+        this.tabsContainer.appendChild(btn);
+        requestAnimationFrame(() => {
+          input.focus();
+          const dotIdx = tab.name.lastIndexOf('.');
+          input.setSelectionRange(0, dotIdx > 0 ? dotIdx : tab.name.length);
+        });
+        return;
+      }
 
       const label = document.createElement('span');
       label.textContent = tab.name;
-
-      btn.appendChild(dot);
       btn.appendChild(label);
+
+      if (isActive) {
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.title = 'Rename file';
+        renameBtn.className = 'inline-block -scale-x-100 text-neutral-500 hover:text-[#22c55e] ml-0.5 px-0.5 cursor-pointer text-[11px] leading-none';
+        renameBtn.innerHTML = '&#9998;';
+        renameBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.startRenameTab(tab.id);
+        });
+        btn.appendChild(renameBtn);
+      }
 
       if (this.tabs.length > 1) {
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.textContent = '×';
         closeBtn.title = 'Close tab';
-        closeBtn.className = 'text-neutral-500 hover:text-red-400 ml-1 px-0.5 cursor-pointer';
+        closeBtn.className = 'text-neutral-500 hover:text-red-400 ml-0.5 px-0.5 cursor-pointer';
         closeBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           this.closeTab(tab.id);
@@ -198,6 +291,42 @@ export class EditorManager {
     }
   }
 
+  startRenameTab(id) {
+    if (!this.tabs.some((t) => t.id === id)) return;
+    if (this.activeTabId !== id) {
+      this.switchTab(id);
+    }
+    this.renamingTabId = id;
+    this.renderTabs();
+  }
+
+  renameTab(id, rawName) {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (!tab) return false;
+    let nextName = String(rawName || '').trim().split(/[\\/]/).pop() || '';
+    if (!nextName || nextName === tab.name) return false;
+    if (isRFilename(tab.name) && !nextName.includes('.')) {
+      nextName = `${nextName}.R`;
+    }
+    if (nextName === tab.name) return false;
+    if (this.tabs.some((t) => t.id !== id && t.name === nextName)) {
+      this.onToast?.(`Tab "${nextName}" already exists`, 'error');
+      return false;
+    }
+
+    const oldName = tab.name;
+    tab.name = nextName;
+    if (this.activeTabId === id) {
+      const isR = this.isRTab(tab);
+      this.cm.setOption('mode', isR ? 'r' : null);
+      this.cm.setOption('placeholder', isR ? EDITOR_PLACEHOLDER : WORKSPACE_FILE_PLACEHOLDER);
+      this.onTabChange?.(tab);
+    }
+    this.onTabRename?.(oldName, nextName, tab);
+    this.onToast?.(`Renamed to ${nextName}`, 'success');
+    return true;
+  }
+
   applyTabToEditor(tab) {
     const isR = this.isRTab(tab);
     this.suppressChange = true;
@@ -211,8 +340,13 @@ export class EditorManager {
   }
 
   switchTab(id) {
+    if (id === this.activeTabId) {
+      if (!this.renamingTabId) this.cm.focus();
+      return;
+    }
     const target = this.tabs.find((t) => t.id === id);
     if (!target) return;
+    this.renamingTabId = null;
     this.activeTabId = id;
     this.applyTabToEditor(target);
   }
