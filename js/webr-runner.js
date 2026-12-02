@@ -26,7 +26,7 @@ export class WebRRunner {
 
       this.webR = new WebR({ channelType: ChannelType.PostMessage });
       await this.webR.init();
-      await this.webR.evalRVoid('webr::shim_install()');
+      await this.webR.evalRVoid('webr::shim_install(); webr::canvas_install()');
 
       try {
         const cwdObj = await this.webR.evalRString('getwd()');
