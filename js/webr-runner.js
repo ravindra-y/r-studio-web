@@ -1,13 +1,48 @@
 const WEBR_CDN_URL = 'https://webr.r-wasm.org/v0.6.1/webr.mjs';
 
 /**
- * Returns trimmed non-empty lines that are not standalone `#` comments.
+ * Strips `#` comments outside quoted strings/backtick identifiers and
+ * returns trimmed non-empty executable lines.
  */
 export function getExecutableLines(code) {
-  return String(code || '')
+  const src = String(code || '');
+  let out = '';
+  let quote = null;
+  let escaped = false;
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      out += ch;
+    } else if (ch === '#') {
+      while (i < src.length && src[i] !== '\n') {
+        i++;
+      }
+      if (i < src.length) {
+        out += '\n';
+      }
+    } else {
+      out += ch;
+    }
+  }
+
+  return out
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('#'));
+    .filter(Boolean);
 }
 
 const PACKAGE_HINTS = {
