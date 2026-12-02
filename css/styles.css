@@ -64,9 +64,10 @@
 .cm-s-pureblack .cm-variable-3 { color: #22d3ee !important; }
 .cm-s-pureblack .cm-builtin { color: #22d3ee !important; }
 .cm-s-pureblack .cm-def { color: #38bdf8 !important; }
-.cm-s-pureblack .cm-operator { color: #ffffff !important; }
-.cm-s-pureblack .cm-punctuation { color: #a1a1aa !important; }
-.cm-s-pureblack .cm-tag { color: #f472b6 !important; }
+.cm-s-pureblack .cm-property { color: #fb923c !important; }
+.cm-s-pureblack .cm-operator { color: #f472b6 !important; }
+.cm-s-pureblack .cm-punctuation { color: #94a3b8 !important; }
+.cm-s-pureblack .cm-tag { color: #2dd4bf !important; }
 
 /* Sleek Pure-Black Autocomplete (IntelliSense) Dropdown */
 .CodeMirror-hints {

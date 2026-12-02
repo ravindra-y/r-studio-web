@@ -9,6 +9,66 @@ const EDITOR_PLACEHOLDER = `# Write your R code here...
 const WORKSPACE_FILE_PLACEHOLDER = `Edits in workspace file tabs auto-sync to WebR (/home/web_user).`;
 
 const WRAP_PAIRS = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'" };
+const R_MODE = 'r-ide';
+
+const CORE_R_FUNCTIONS = new Set([
+  'library', 'require', 'requireNamespace', 'install.packages', 'source',
+  'return', 'stop', 'warning', 'message', 'print', 'cat', 'c', 'list',
+  'data.frame', 'matrix', 'vector', 'factor', 'seq', 'rep', 'length',
+  'nrow', 'ncol', 'dim', 'names', 'colnames', 'rownames', 'head', 'tail',
+  'str', 'summary', 'class', 'typeof', 'is.na', 'na.omit', 'which', 'ifelse',
+]);
+
+function registerRichRMode(CodeMirror) {
+  if (!CodeMirror || CodeMirror.modes[R_MODE]) return;
+
+  CodeMirror.defineMode(R_MODE, (config) => {
+    const baseMode = CodeMirror.getMode(config, 'r');
+    return {
+      startState() {
+        return { base: baseMode.startState ? baseMode.startState() : null };
+      },
+      copyState(state) {
+        return { base: baseMode.copyState ? baseMode.copyState(state.base) : state.base };
+      },
+      blankLine(state) {
+        baseMode.blankLine?.(state.base);
+      },
+      indent(state, textAfter, line) {
+        return baseMode.indent ? baseMode.indent(state.base, textAfter, line) : CodeMirror.Pass;
+      },
+      lineComment: baseMode.lineComment || '#',
+      electricChars: baseMode.electricChars,
+      token(stream, state) {
+        const startPos = stream.pos;
+        const tok = baseMode.token(stream, state.base);
+        const text = stream.current();
+        const before = stream.string.slice(0, startPos);
+        const after = stream.string.slice(stream.pos);
+
+        if (tok === 'variable' || tok === 'variable-2' || tok === 'variable-3' || tok === 'builtin') {
+          if (/^%.*%$/.test(text)) return 'operator';
+          if (/^\s*::/.test(after)) return 'tag';
+          if (/(?:\$|@)\s*$/.test(before)) return 'property';
+          if (/^\s*\(/.test(after)) {
+            if (text === 'return') return 'keyword';
+            return CORE_R_FUNCTIONS.has(text) ? 'builtin' : 'def';
+          }
+          if (/^\s*=([^=]|$)/.test(after)) return 'property';
+          if (/(?:library|require|requireNamespace)\s*\(\s*$/.test(before)) return 'tag';
+          return tok === 'builtin' ? 'builtin' : 'variable';
+        }
+
+        if (tok === null) {
+          if (/^[()\[\]{},;]$/.test(text)) return 'punctuation';
+          if (/^[+\-*/^<>=!&|~:$@%]+$/.test(text)) return 'operator';
+        }
+
+        return tok;
+      },
+    };
+  });
+}
 
 export class EditorManager {
   constructor({
@@ -55,9 +115,10 @@ export class EditorManager {
   }
 
   initCodeMirror() {
+    registerRichRMode(window.CodeMirror);
     this.cm = window.CodeMirror(this.container, {
       value: this.tabs[0].content,
-      mode: 'r',
+      mode: R_MODE,
       theme: 'pureblack',
       placeholder: EDITOR_PLACEHOLDER,
       lineNumbers: true,
@@ -319,7 +380,7 @@ export class EditorManager {
     tab.name = nextName;
     if (this.activeTabId === id) {
       const isR = this.isRTab(tab);
-      this.cm.setOption('mode', isR ? 'r' : null);
+      this.cm.setOption('mode', isR ? R_MODE : null);
       this.cm.setOption('placeholder', isR ? EDITOR_PLACEHOLDER : WORKSPACE_FILE_PLACEHOLDER);
       this.onTabChange?.(tab);
     }
@@ -331,7 +392,7 @@ export class EditorManager {
   applyTabToEditor(tab) {
     const isR = this.isRTab(tab);
     this.suppressChange = true;
-    this.cm.setOption('mode', isR ? 'r' : null);
+    this.cm.setOption('mode', isR ? R_MODE : null);
     this.cm.setOption('placeholder', isR ? EDITOR_PLACEHOLDER : WORKSPACE_FILE_PLACEHOLDER);
     this.cm.setValue(tab.content);
     this.suppressChange = false;
